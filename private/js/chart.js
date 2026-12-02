@@ -485,10 +485,11 @@ export class Chart extends Emitter {
     for (const pane of this.panes) {
       ctx.save(); ctx.beginPath(); ctx.rect(0, pane.top, plotW, pane.h); ctx.clip();
       if (pane.key === 'main') {
+        for (const ind of pane.inds) if (ind.visible !== false && INDICATORS[ind.type].special === 'sessions') this.drawSessions(pane, ind, from, to);
         for (const ind of pane.inds) if (ind.visible !== false && INDICATORS[ind.type].special === 'volume') this.drawVolume(pane, ind, from, to);
         for (const ind of pane.inds) if (ind.visible !== false && INDICATORS[ind.type].special === 'vpvr') this.drawVPVR(pane, ind, from, to);
         this.drawSeries(pane, from, to);
-        for (const ind of pane.inds) { const d = INDICATORS[ind.type]; if (ind.visible !== false && !['volume', 'vpvr'].includes(d.special)) this.drawIndicator(pane, ind, from, to); }
+        for (const ind of pane.inds) { const d = INDICATORS[ind.type]; if (ind.visible !== false && !['volume', 'vpvr', 'sessions'].includes(d.special)) this.drawIndicator(pane, ind, from, to); }
         this.drawTradeLines(pane);
         this.drawDrawings(pane);
       } else {
@@ -635,6 +636,31 @@ export class Chart extends Emitter {
       for (let i = from; i <= to; i++) { const v = res.ma[i]; if (!isFinite(v)) continue; const xx = this.i2x(i), yy = base - (v / mx) * hgt; if (!started) { ctx.moveTo(xx, yy); started = true; } else ctx.lineTo(xx, yy); }
       ctx.stroke();
     }
+  }
+
+  drawSessions(pane, ind, from, to) {
+    if (!isIntraday(this.state.interval)) return;
+    const ctx = this.ctx, data = this.srcBars, inp = ind.inputs, sp = this.view.spacing;
+    const defs = [['asia', 'Asia', inp.asiaFrom, inp.asiaTo], ['lon', 'London', inp.lonFrom, inp.lonTo], ['ny', 'New York', inp.nyFrom, inp.nyTo]];
+    const last = Math.min(to + 1, data.length - 1);
+    ctx.save(); ctx.font = '600 10px Inter, system-ui, sans-serif'; ctx.textBaseline = 'top';
+    for (const [key, name, a, b] of defs) {
+      const s = ind.styles[key]; if (!s || s.visible === false) continue;
+      const inSess = (t) => { const hr = ((t % 86400e3) + 86400e3) % 86400e3 / 3600e3; return a <= b ? hr >= a && hr < b : hr >= a || hr < b; };
+      let start = -1;
+      const flush = (end) => {
+        if (start < 0) return;
+        const x0 = this.i2x(start) - sp / 2, x1 = this.i2x(end) + sp / 2;
+        ctx.fillStyle = s.color; ctx.fillRect(x0, pane.top, x1 - x0, pane.h);
+        if (inp.labels && x1 - x0 > 40) { ctx.fillStyle = s.color.replace(/[\d.]+\)$/, '0.9)'); ctx.fillText(name, Math.max(x0, 0) + 4, pane.top + 4 + defs.findIndex((d) => d[0] === key) * 12); }
+        start = -1;
+      };
+      for (let i = Math.max(0, from - 1); i <= last; i++) {
+        if (inSess(data[i].t)) { if (start < 0) start = i; } else flush(i - 1);
+      }
+      flush(last);
+    }
+    ctx.restore();
   }
 
   drawVPVR(pane, ind, from, to) {
@@ -813,7 +839,7 @@ export class Chart extends Emitter {
     if (st.indicatorLabels) {
       for (const pane of this.panes) {
         for (const ind of pane.inds) {
-          const def = INDICATORS[ind.type]; if (ind.visible === false || def.special === 'volume' || def.special === 'vpvr') continue;
+          const def = INDICATORS[ind.type]; if (ind.visible === false || def.special === 'volume' || def.special === 'vpvr' || def.special === 'sessions') continue;
           const res = this.result(ind);
           if (def.special === 'compare') { const nv = this.compareNorm(ind, res, this.range.from, this.range.to); const v = nv(Math.min(this.range.to, data.length - 1)); if (isFinite(v)) this.axisLabel(pane, v, ind.styles.v.color); continue; }
           for (const p of def.plots) {
@@ -959,7 +985,7 @@ export class Chart extends Emitter {
       if (def.special === 'compare') {
         const arr = res.v || []; const v = arr[i]; const base = ind._base != null ? arr[ind._base] : NaN;
         html = `<b style="color:${ind.styles.v.color}">${fmtPrice(v)}</b>` + (isFinite(base) ? ` <b class="${v >= base ? 'up' : 'down'}">${(((v - base) / base) * 100).toFixed(2)}%</b>` : '');
-      } else if (def.special === 'vpvr') html = '';
+      } else if (def.special === 'vpvr' || def.special === 'sessions') html = '';
       else for (const pl of def.plots) {
         const s = ind.styles[pl.key]; if (!s || s.visible === false || !res[pl.key]) continue;
         const off = this.plotOffset(def, pl, ind); const v = res[pl.key][i - off];
@@ -1265,6 +1291,16 @@ export class Chart extends Emitter {
     return false;
   }
   zoom(k) { const ri = this.view.right; this.view.spacing = clamp(this.view.spacing * k, MIN_SPACING, MAX_SPACING); this.view.right = ri; this.requestRender(); }
+  // Load older candles until they reach back before time t (plus context bars) so history-based checks have data
+  async ensureHistory(t, ctx = 450) {
+    const ms = ivInfo(this.state.interval).ms || 900e3;
+    for (let k = 0; k < 60 && this.bars.length && this.bars[0].t > t - ctx * ms && !this.noMore && this.sym.src === 'binance'; k++) {
+      if (this.loadingMore) { await new Promise((r) => setTimeout(r, 200)); continue; }
+      await this.fetchOlder();
+    }
+    return this.bars.length > 0 && this.bars[0].t <= t;
+  }
+
   // Zoom out so every rectangle zone drawn on this symbol is visible (loads older candles first if needed)
   async fitZones() {
     const rs = this.drawings.filter((d) => d.type === 'rect' && !d.hidden && d.pts && d.pts.length >= 2);

@@ -264,10 +264,46 @@ export const INDICATORS = {
       return out;
     },
   },
+  hldw: {
+    name: 'Day & Week High/Low', short: 'HL D/W', overlay: true, scale: false, category: 'Support/Resistance',
+    inputs: { prev: { v: false, label: 'Use previous day/week (instead of current)' } },
+    plots: [
+      { key: 'dh', title: 'Day High', color: C.green, width: 1, type: 'step', label: true },
+      { key: 'dl', title: 'Day Low', color: C.red, width: 1, type: 'step', label: true },
+      { key: 'wh', title: 'Week High', color: C.teal, width: 2, type: 'step', label: true },
+      { key: 'wl', title: 'Week Low', color: C.orange, width: 2, type: 'step', label: true },
+    ],
+    calc(bars, i, ctx) {
+      const n = bars.length, o = { dh: NaNArr(n), dl: NaNArr(n), wh: NaNArr(n), wl: NaNArr(n) };
+      const run = (kf, hk, lk) => {
+        let cur = null, h = -Infinity, l = Infinity, ph = NaN, pl = NaN;
+        for (let k = 0; k < n; k++) {
+          const p = kf(bars[k].t);
+          if (p !== cur) { if (cur !== null) { ph = h; pl = l; } cur = p; h = -Infinity; l = Infinity; }
+          h = Math.max(h, bars[k].h); l = Math.min(l, bars[k].l);
+          o[hk][k] = i.prev ? ph : h; o[lk][k] = i.prev ? pl : l;
+        }
+      };
+      run((t) => dayKey(t, ctx.sessionOffset), 'dh', 'dl');
+      run((t) => Math.floor((dayKey(t, ctx.sessionOffset) + 3) / 7), 'wh', 'wl'); // weeks start Monday
+      return o;
+    },
+  },
   vpvr: {
     name: 'Volume Profile (Visible Range)', short: 'VPVR', overlay: true, scale: false, category: 'Volume', special: 'vpvr',
     inputs: { rows: { v: 24, min: 6, max: 100, label: 'Row count' }, width: { v: 30, min: 5, max: 80, label: 'Width %' }, va: { v: 70, min: 10, max: 100, label: 'Value area %' } },
     plots: [{ key: 'up', title: 'Up volume', color: 'rgba(8,153,129,0.35)' }, { key: 'dn', title: 'Down volume', color: 'rgba(242,54,69,0.35)' }, { key: 'poc', title: 'POC', color: C.yellow, width: 1 }],
+    calc() { return {}; },
+  },
+  sessions: {
+    name: 'Trading Sessions (Asia / London / New York)', short: 'Sessions', overlay: true, scale: false, category: 'Sessions', special: 'sessions',
+    inputs: {
+      asiaFrom: { v: 0, min: 0, max: 24, label: 'Asia start (UTC hour)' }, asiaTo: { v: 9, min: 0, max: 24, label: 'Asia end (UTC hour)' },
+      lonFrom: { v: 7, min: 0, max: 24, label: 'London start (UTC hour)' }, lonTo: { v: 16, min: 0, max: 24, label: 'London end (UTC hour)' },
+      nyFrom: { v: 12, min: 0, max: 24, label: 'New York start (UTC hour)' }, nyTo: { v: 21, min: 0, max: 24, label: 'New York end (UTC hour)' },
+      labels: { v: true, label: 'Show labels' },
+    },
+    plots: [{ key: 'asia', title: 'Asia', color: 'rgba(255,152,0,0.10)' }, { key: 'lon', title: 'London', color: 'rgba(41,98,255,0.10)' }, { key: 'ny', title: 'New York', color: 'rgba(8,153,129,0.10)' }],
     calc() { return {}; },
   },
   compare: {
@@ -407,6 +443,18 @@ export const INDICATORS = {
     plots: [{ key: 'ao', title: 'AO', type: 'hist', color: C.green, colorFn: (v, k, o) => (v >= (o.ao[k - 1] ?? v) ? '#26a69a' : '#ef5350') }],
     calc(b) { const m = source(b, 'hl2'), f = sma(m, 5), s = sma(m, 34); return { ao: f.map((v, k) => v - s[k]) }; },
   },
+  pricerange: {
+    name: 'Price Range (High-Low)', short: 'Range', category: 'Volatility',
+    inputs: { length: { v: 14, min: 1, label: 'Average length' }, percent: { v: false, label: 'Show as % of close' } },
+    plots: [
+      { key: 'range', title: 'Range', type: 'hist', color: '#2962ff80', colorFn: (v, k, o) => (v > (o.avg[k] ?? Infinity) ? '#ff980099' : '#2962ff80') },
+      { key: 'avg', title: 'Average range', color: C.red, width: 1.5 },
+    ],
+    calc(b, i) {
+      const r = b.map((x) => (i.percent ? ((x.h - x.l) / (x.c || 1)) * 100 : x.h - x.l));
+      return { range: r, avg: sma(r, i.length) };
+    },
+  },
   volpane: {
     name: 'Volume (separate pane)', short: 'Volume', category: 'Volume', inputs: { maLength: { v: 20, min: 1, label: 'MA length' } },
     plots: [{ key: 'vol', title: 'Volume', type: 'hist', color: '#26a69a80', color2: '#ef535080', barColor: true }, { key: 'ma', title: 'MA', color: C.blue, width: 1 }],
@@ -414,7 +462,7 @@ export const INDICATORS = {
   },
 };
 
-export const CATEGORY_ORDER = ['Moving averages', 'Trend', 'Oscillators', 'Momentum', 'Volatility', 'Volume', 'Support/Resistance'];
+export const CATEGORY_ORDER = ['Moving averages', 'Trend', 'Oscillators', 'Momentum', 'Volatility', 'Volume', 'Support/Resistance', 'Sessions'];
 
 /** Build a new indicator instance with default inputs & styles */
 export function createIndicator(type, overrides = {}) {
