@@ -1,8 +1,8 @@
 // Main Application Controller: Multi-chart workspace, Topbar, Left Drawing Toolbar, Right Sidebar, Bottom Dock & Modals
-import { $, $$, h, clamp, uid, debounce, fmtPrice, fmtPct, fmtVol, fmtINRShort, fmtClock, fmtDateShort, signCls, INTERVALS, ivInfo, TIMEZONES, setTimezone, getTimezone, nseStatus, store, cloud, download } from './utils.js';
+import { $, $$, h, clamp, uid, debounce, fmtPrice, fmtPct, fmtVol, fmtINRShort, fmtClock, fmtDateShort, signCls, INTERVALS, ivInfo, TIMEZONES, setTimezone, getTimezone, nseStatus, store, cloud, download, beep } from './utils.js';
 import { SYMBOLS, CATEGORIES, NIFTY50, getSymbol, fromYahoo, searchLocal, shortName, DEFAULT_WATCHLIST } from './symbols.js';
 import { quotes, searchRemote } from './data.js';
-import { INDICATORS, CATEGORY_ORDER, createIndicator, indicatorLabel } from './indicators.js';
+import { INDICATORS, CATEGORY_ORDER, createIndicator, indicatorLabel, sessionDefs, inSession } from './indicators.js';
 import { TOOLS, TOOL_GROUPS, toolName } from './drawings.js';
 import { Chart, CHART_TYPES } from './chart.js';
 import { ICON } from './icons.js';
@@ -329,6 +329,28 @@ export class App {
       this.toast(`🔔 Alert Triggered: ${shortName(a.symbol)} ${a.condition.replace('_', ' ')} ${fmtPrice(a.price)}`, 'warn');
       if (this.state.rightTab === 'alerts') this.renderRightPanel();
     });
+    // Trading Sessions indicator: open/close alerts (time-based, UTC hours from the indicator settings)
+    this._sessLast = Date.now();
+    setInterval(() => this.checkSessionAlerts(), 5000);
+  }
+
+  checkSessionAlerts() {
+    const now = Date.now(), prev = this._sessLast; this._sessLast = now;
+    if (now - prev > 10 * 60e3) return; // tab was asleep — don't fire stale alerts
+    const seen = new Set();
+    for (const c of this.charts) for (const ind of c.indicators || []) {
+      if (ind.type !== 'sessions' || ind.visible === false || seen.has(ind.uid)) continue;
+      seen.add(ind.uid);
+      for (const sd of sessionDefs(ind.inputs)) {
+        if (ind.styles[sd.key]?.visible === false) continue;
+        const was = inSession(sd, prev), is = inSession(sd, now);
+        const ev = is && !was && ind.inputs.alertOpen ? 'opened' : !is && was && ind.inputs.alertClose ? 'closed' : null;
+        if (!ev) continue;
+        const msg = `${sd.name} session ${ev}`;
+        this.toast(`🔔 ${msg}`, 'warn'); beep(ev === 'opened' ? 880 : 660, 0.25);
+        try { if (window.Notification && Notification.permission === 'granted') new Notification('Session alert', { body: msg }); else if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch (e) { /* ignore */ }
+      }
+    }
   }
 
   // ================================================================ Mobile symbol bar (TradingView-app style)

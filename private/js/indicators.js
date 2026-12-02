@@ -86,6 +86,27 @@ function dmi(bars, n) {
 }
 function dayKey(t, off) { return Math.floor((t + off) / 86400e3); }
 
+// ------------------------------------------------------------------------------------- trading sessions (local exchange time, DST aware)
+const _tzFmt = {}, _tzCache = new Map();
+export function tzOffsetMs(tz, t) {
+  const hk = tz + '|' + Math.floor(t / 3600e3); let o = _tzCache.get(hk); if (o !== undefined) return o;
+  const f = (_tzFmt[tz] ||= new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }));
+  const q = {}; for (const x of f.formatToParts(new Date(t))) q[x.type] = +x.value;
+  o = Date.UTC(q.year, q.month - 1, q.day, q.hour, q.minute) - Math.floor(t / 60e3) * 60e3;
+  _tzCache.set(hk, o); return o;
+}
+export function sessionDefs(inp) {
+  return [
+    { key: 'asia', name: 'Tokyo', tz: 'Asia/Tokyo', from: inp.tokyoFrom ?? 9, to: inp.tokyoTo ?? 15 },
+    { key: 'lon', name: 'London', tz: 'Europe/London', from: inp.londonFrom ?? 8, to: inp.londonTo ?? 16.5 },
+    { key: 'ny', name: 'New York', tz: 'America/New_York', from: inp.newyorkFrom ?? 8, to: inp.newyorkTo ?? 17 },
+  ];
+}
+export function inSession(sd, t) {
+  const m = (((t + tzOffsetMs(sd.tz, t)) % 86400e3) + 86400e3) % 86400e3 / 3600e3;
+  return sd.from <= sd.to ? m >= sd.from && m < sd.to : m >= sd.from || m < sd.to;
+}
+
 const C = { blue: '#2962ff', orange: '#ff9800', purple: '#9c27b0', red: '#f23645', green: '#089981', teal: '#00bcd4', yellow: '#fbc02d', gray: '#787b86', pink: '#e91e63' };
 const SRC = ['close', 'open', 'high', 'low', 'hl2', 'hlc3', 'ohlc4'];
 
@@ -296,14 +317,15 @@ export const INDICATORS = {
     calc() { return {}; },
   },
   sessions: {
-    name: 'Trading Sessions (Asia / London / New York)', short: 'Sessions', overlay: true, scale: false, category: 'Sessions', special: 'sessions',
+    name: 'Trading Sessions (Tokyo / London / New York)', short: 'Trading sessions', overlay: true, scale: false, category: 'Sessions', special: 'sessions',
     inputs: {
-      asiaFrom: { v: 0, min: 0, max: 24, label: 'Asia start (UTC hour)' }, asiaTo: { v: 9, min: 0, max: 24, label: 'Asia end (UTC hour)' },
-      lonFrom: { v: 7, min: 0, max: 24, label: 'London start (UTC hour)' }, lonTo: { v: 16, min: 0, max: 24, label: 'London end (UTC hour)' },
-      nyFrom: { v: 12, min: 0, max: 24, label: 'New York start (UTC hour)' }, nyTo: { v: 21, min: 0, max: 24, label: 'New York end (UTC hour)' },
-      labels: { v: true, label: 'Show labels' },
+      tokyoFrom: { v: 9, min: 0, max: 24, step: 0.5, label: 'Tokyo start (local time, hour)' }, tokyoTo: { v: 15, min: 0, max: 24, step: 0.5, label: 'Tokyo end' },
+      londonFrom: { v: 8, min: 0, max: 24, step: 0.5, label: 'London start (local time, hour)' }, londonTo: { v: 16.5, min: 0, max: 24, step: 0.5, label: 'London end' },
+      newyorkFrom: { v: 8, min: 0, max: 24, step: 0.5, label: 'New York start (local time, hour)' }, newyorkTo: { v: 17, min: 0, max: 24, step: 0.5, label: 'New York end' },
+      showRange: { v: true, label: 'Show range / average / name labels' }, showAvg: { v: true, label: 'Show average line' },
+      alertOpen: { v: false, label: 'Alert when a session opens' }, alertClose: { v: false, label: 'Alert when a session closes' },
     },
-    plots: [{ key: 'asia', title: 'Asia', color: 'rgba(255,152,0,0.10)' }, { key: 'lon', title: 'London', color: 'rgba(41,98,255,0.10)' }, { key: 'ny', title: 'New York', color: 'rgba(8,153,129,0.10)' }],
+    plots: [{ key: 'asia', title: 'Tokyo', color: 'rgba(41,98,255,0.15)' }, { key: 'lon', title: 'London', color: 'rgba(255,152,0,0.15)' }, { key: 'ny', title: 'New York', color: 'rgba(8,153,129,0.15)' }],
     calc() { return {}; },
   },
   compare: {
@@ -474,6 +496,7 @@ export function createIndicator(type, overrides = {}) {
 
 export function indicatorLabel(ind) {
   const def = INDICATORS[ind.type];
+  if (def.special === 'sessions') return def.short;
   const vals = Object.entries(ind.inputs).filter(([k, v]) => typeof v !== 'boolean' && k !== 'offset' || (k === 'offset' && v)).map(([, v]) => v);
   return def.short + (vals.length ? ' ' + vals.join(' ') : '');
 }

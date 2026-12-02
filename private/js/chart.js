@@ -1,6 +1,6 @@
 // Canvas chart engine: multi-pane price/indicator rendering, scales, crosshair, drawings & interaction.
 import { h, Emitter, clamp, uid, niceStep, fmtPrice, fmtPlain, fmtVol, fmtTime, fmtDuration, ivInfo, isIntraday, tparts, tzOffset, MONTHS, precisionFor, store } from './utils.js';
-import { INDICATORS, createIndicator, indicatorLabel } from './indicators.js';
+import { INDICATORS, createIndicator, indicatorLabel, sessionDefs, inSession } from './indicators.js';
 import { TOOLS, TOOL_GROUPS, toolName, DEFAULT_STYLE, TOOL_DEFAULTS, label as drawLabel, alpha, roundRect } from './drawings.js';
 import { getBars, subscribe, loadMore, quotes } from './data.js';
 import { getSymbol, shortName } from './symbols.js';
@@ -638,27 +638,44 @@ export class Chart extends Emitter {
     }
   }
 
+  sessionRuns(ind) {
+    const key = this.ver + ':' + this.state.interval + ':' + JSON.stringify(ind.inputs);
+    const c = this._sessCache ||= new Map(); const hit = c.get(ind.uid); if (hit && hit.key === key) return hit.runs;
+    const data = this.srcBars, runs = [];
+    for (const sd of sessionDefs(ind.inputs)) {
+      let cur = null;
+      for (let i = 0; i < data.length; i++) {
+        const b = data[i];
+        if (inSession(sd, b.t)) {
+          if (!cur) cur = { sd, i0: i, i1: i, hi: b.h, lo: b.l, sum: 0, n: 0 };
+          cur.i1 = i; cur.hi = Math.max(cur.hi, b.h); cur.lo = Math.min(cur.lo, b.l); cur.sum += b.c; cur.n++;
+        } else if (cur) { runs.push(cur); cur = null; }
+      }
+      if (cur) runs.push(cur);
+    }
+    c.set(ind.uid, { key, runs }); return runs;
+  }
   drawSessions(pane, ind, from, to) {
     if (!isIntraday(this.state.interval)) return;
-    const ctx = this.ctx, data = this.srcBars, inp = ind.inputs, sp = this.view.spacing;
-    const defs = [['asia', 'Asia', inp.asiaFrom, inp.asiaTo], ['lon', 'London', inp.lonFrom, inp.lonTo], ['ny', 'New York', inp.nyFrom, inp.nyTo]];
-    const last = Math.min(to + 1, data.length - 1);
-    ctx.save(); ctx.font = '600 10px Inter, system-ui, sans-serif'; ctx.textBaseline = 'top';
-    for (const [key, name, a, b] of defs) {
-      const s = ind.styles[key]; if (!s || s.visible === false) continue;
-      const inSess = (t) => { const hr = ((t % 86400e3) + 86400e3) % 86400e3 / 3600e3; return a <= b ? hr >= a && hr < b : hr >= a || hr < b; };
-      let start = -1;
-      const flush = (end) => {
-        if (start < 0) return;
-        const x0 = this.i2x(start) - sp / 2, x1 = this.i2x(end) + sp / 2;
-        ctx.fillStyle = s.color; ctx.fillRect(x0, pane.top, x1 - x0, pane.h);
-        if (inp.labels && x1 - x0 > 40) { ctx.fillStyle = s.color.replace(/[\d.]+\)$/, '0.9)'); ctx.fillText(name, Math.max(x0, 0) + 4, pane.top + 4 + defs.findIndex((d) => d[0] === key) * 12); }
-        start = -1;
-      };
-      for (let i = Math.max(0, from - 1); i <= last; i++) {
-        if (inSess(data[i].t)) { if (start < 0) start = i; } else flush(i - 1);
+    const ctx = this.ctx, sp = this.view.spacing, inp = ind.inputs;
+    ctx.save(); ctx.font = '11px Inter, system-ui, sans-serif'; ctx.textBaseline = 'top'; ctx.textAlign = 'left';
+    for (const r of this.sessionRuns(ind)) {
+      if (r.i1 < from - 1 || r.i0 > to + 1) continue;
+      const s = ind.styles[r.sd.key]; if (!s || s.visible === false) continue;
+      const x0 = this.i2x(r.i0) - sp / 2, x1 = this.i2x(r.i1) + sp / 2, yT = this.p2y(pane, r.hi), yB = this.p2y(pane, r.lo);
+      const solid = alpha(s.color, 0.9);
+      ctx.fillStyle = s.color; ctx.fillRect(x0, yT, x1 - x0, yB - yT);
+      ctx.strokeStyle = solid; ctx.lineWidth = 1; ctx.setLineDash([6, 4]);
+      ctx.beginPath(); ctx.moveTo(x0, Math.round(yT) + 0.5); ctx.lineTo(x1, Math.round(yT) + 0.5); ctx.moveTo(x0, Math.round(yB) + 0.5); ctx.lineTo(x1, Math.round(yB) + 0.5); ctx.stroke();
+      const avg = r.sum / r.n;
+      if (inp.showAvg !== false) { const ya = Math.round(this.p2y(pane, avg)) + 0.5; ctx.setLineDash([1, 3]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(x0, ya); ctx.lineTo(x1, ya); ctx.stroke(); }
+      ctx.setLineDash([]);
+      if (inp.showRange !== false) {
+        ctx.fillStyle = solid;
+        ctx.fillText(`Range: ${fmtPrice(r.hi - r.lo)}`, x0 + 4, yB + 4);
+        ctx.fillText(`Avg: ${fmtPrice(avg)}`, x0 + 4, yB + 17);
+        ctx.fillText(r.sd.name, x0 + 4, yB + 30);
       }
-      flush(last);
     }
     ctx.restore();
   }
