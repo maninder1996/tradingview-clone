@@ -79,8 +79,10 @@ export class Chart extends Emitter {
     // mobile/PWA: when the app returns from background its streams are dead — re-sync candles & scale
     this._onVis = () => { if (document.visibilityState === 'visible' && this.bars && this.bars.length && !this.loading && this.root.isConnected) {
       this.resize();
+      // replay running: never reload — load() resets the replay and jumps to the live chart. Keep the replay as it was.
+      if (this.replay) { this._stale = true; this.requestRender(); return; }
       // viewing old history: don't reload (it would jump to the latest bar). Refresh later when you go back to latest.
-      if (this.view.right < this.bars.length - 2 && !this.replay) this._stale = true; else this.load();
+      if (this.view.right < this.bars.length - 2) this._stale = true; else this.load({ keepView: true });
     } };
     document.addEventListener('visibilitychange', this._onVis);
     this.ro.observe(this.root);
@@ -218,8 +220,10 @@ export class Chart extends Emitter {
   }
   get srcBars() { this.data; return this._src; }
 
-  async load() {
+  async load(opts = {}) {
     const { symbol, interval } = this.state;
+    // background refresh (tab regained focus): keep the user's zoom & scroll instead of resetting the view
+    const keep = opts.keepView && this._loadedSymbol === symbol && this._loadedInterval === interval && this.bars.length ? { spacing: this.view.spacing, off: this.bars.length - 1 - this.view.right, scales: this.scales } : null;
     const token = (this._loadToken = uid());
     this.sub && this.sub.stop(); this.sub = null;
     // drop the previous symbol's candles + price scale right away so they can never be drawn/scaled against the new symbol
@@ -233,7 +237,8 @@ export class Chart extends Emitter {
     this.bars = res.bars; this.ver++; this.indCache.clear(); this.source = res.source; this.demo = !!res.demo;
     this.noMore = false;
     this.replay = null;
-    this.resetView();
+    this._loadedInterval = interval;
+    if (keep) { this.view.spacing = keep.spacing; this.view.right = this.data.length - 1 - keep.off; this.scales = keep.scales; this.requestRender(); } else this.resetView();
     this.hideStatus();
     this.buildLegend();
     this.loadCompares();
