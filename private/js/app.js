@@ -137,6 +137,7 @@ export class App {
       rightTab: 'watchlist', // 'watchlist' | 'alerts' | 'tree' | 'calc' | null
       bottomTab: null, // 'trading' | 'screener' | 'pine' | null
       favIntervals: ['1m', '3m', '5m', '15m', '1h', '4h', '1D', '1W'],
+      topPins: ['layout'], // Menu options shown in the desktop top bar
       ...store.get('state', {}),
     };
     this.state.tool = 'cross';
@@ -194,6 +195,7 @@ export class App {
       syncCrosshair: this.state.syncCrosshair, syncTime: this.state.syncTime, magnet: this.state.magnet,
       stayDrawing: this.state.stayDrawing, drawingsLocked: this.state.drawingsLocked, drawingsHidden: this.state.drawingsHidden,
       rightTab: this.state.rightTab, bottomTab: this.state.bottomTab, favIntervals: this.state.favIntervals,
+      topPins: this.state.topPins,
     });
     store.set('workspaces', this.workspaces);
     store.set('activeWorkspace', this.activeWorkspaceId);
@@ -245,11 +247,9 @@ export class App {
     if (!name) return;
     const id = uid();
     this.workspaces.push({
-      id, name, layout: '2h',
-      charts: [
-        { symbol: 'BINANCE:BTCUSDT', interval: '1h', type: 'candles', indicators: [createIndicator('vol')] },
-        { symbol: 'BINANCE:XAUUSDT', interval: '1h', type: 'candles', indicators: [createIndicator('vol')] },
-      ],
+      // start with one chart: a copy of the one on screen (add more from Panel grid)
+      id, name, layout: '1',
+      charts: this.active ? [JSON.parse(JSON.stringify(this.active.serialize()))] : null,
       drawings: {},
     });
     this.switchWorkspace(id);
@@ -694,6 +694,8 @@ export class App {
       indBtn, tplBtn, sep(),
       alertBtn, replayBtn, sepM(),
       undoBtn, redoBtn,
+      // own scrolling strip, so many pins never push the Menu button off screen
+      h('div', { class: 'tb-pins tb-desk', onwheel: (e) => { e.currentTarget.scrollLeft += e.deltaY; } }, ...this.pinnedButtons(), ...this.pinnedGroups()),
       h('div', { class: 'tb-spacer' }),
       refreshBtn, savedBadge, menuBtn, sepM(),
       tradeQuick, sepM(),
@@ -713,49 +715,126 @@ export class App {
     this.toast(r.ok ? 'Saved to cloud ✓ — open the site on another device to see it' : 'Cloud save failed: ' + r.error, r.ok ? 'success' : 'warn');
   }
 
-  openTopMenu(btn) {
-    const r = btn.getBoundingClientRect();
+  // Every Menu option, shared by the Menu popover and the pinned top bar icons (desktop)
+  menuActions() {
     const c = this.active;
     const ct = c ? c.state.type : 'candles';
     const ws = this.activeWorkspace();
-    const row = (icon, label, fn, active) => h('div', { class: 'pop-item' + (active ? ' active' : ''), style: { display: 'flex', alignItems: 'center', gap: '10px' }, onclick: fn },
-      h('span', { html: icon, style: { display: 'inline-flex', width: '18px' } }), h('span', {}, label));
-    const sub = (fn) => () => { this.closePop(); fn(btn); };
-    const toggleTab = (id) => { this.state.bottomTab = this.state.bottomTab === id ? null : id; this.renderBottomBar(); this.renderBottomPanel(); this.saveSoon(); };
-    const menu = h('div', { class: 'pop-menu', style: { right: window.innerWidth - r.right + 'px', top: r.bottom + 4 + 'px', minWidth: '230px' } },
-      row(ICON.plus, 'Save to cloud now', () => { this.closePop(); this.saveToCloudNow(); }),
-      h('div', { class: 'pop-sec' }, 'Trade'),
+    const tab = (id, icon, label, short) => ({
+      id, sec: 'Panels & scale', icon, label, short, active: this.state.bottomTab === id, redraw: true,
+      run: () => { this.state.bottomTab = this.state.bottomTab === id ? null : id; this.renderBottomBar(); this.renderBottomPanel(); this.saveSoon(); },
+    });
+    return [
+      { id: 'save', sec: '', icon: ICON.plus, label: 'Save to cloud now', short: 'Save', run: () => this.saveToCloudNow() },
+      { id: 'markets', sec: 'Chart', icon: ICON.plus, label: 'Markets', short: 'Markets', run: (b) => this.openMarketsDropdown(b) },
+      { id: 'style', sec: 'Chart', icon: ICON['ct_' + ct] || ICON.ct_candles, label: 'Chart style (Candles…)', short: 'Style', run: (b) => this.openChartTypeDropdown(b) },
+      { id: 'nogap', sec: 'Chart', icon: ICON.ct_nogap, label: ct === 'nogap' ? 'NoGap — ON' : 'NoGap', short: 'NoGap', active: ct === 'nogap', redraw: true,
+        run: () => { if (!c) return; c.setType(ct === 'nogap' ? 'candles' : 'nogap'); this.toast(ct === 'nogap' ? 'NoGap OFF' : 'NoGap ON — opens glued to prior close'); } },
+      { id: 'templates', sec: 'Chart', icon: ICON.template, label: 'Templates', short: 'Templates', run: (b) => this.openTemplatesDropdown(b) },
+      { id: 'alert', sec: 'Chart', icon: ICON.alert, label: 'Alert', short: 'Alert', run: () => this.openAlertModal() },
+      { id: 'replay', sec: 'Chart', icon: ICON.replay, label: 'Replay', short: 'Replay', active: !!(c && c.replay), redraw: true, run: () => this.toggleReplay() },
+      tab('trading', ICON.template, 'Paper Trading', 'Trading'),
+      tab('journal', ICON.template, 'Journal & Advisor', 'Journal'),
+      tab('screener', ICON.template, 'Stock / Crypto Screener', 'Screener'),
+      tab('pine', ICON.indicator, 'Pine Script Editor', 'Pine'),
+      { id: 'log', sec: 'Panels & scale', icon: ICON.indicator, label: 'Log scale', short: 'Log', active: !!(c && c.state.logScale), redraw: true, run: () => { if (c) c.toggleLog(); } },
+      { id: 'autofit', sec: 'Panels & scale', icon: ICON.fullscreen, label: 'Auto-fit scale', short: 'Auto-fit', run: () => { if (c) c.resetView(); } },
+      { id: 'zones', sec: 'Panels & scale', icon: ICON.fullscreen, label: 'Show all zones (boxes) on this chart', short: 'Zones', run: () => this.showAllZones() },
+      { id: 'timezone', sec: 'Panels & scale', icon: ICON.alert, label: `NSE ${nseStatus(Date.now()).label} · ${fmtClock(Date.now())} — time zone…`, short: 'Time zone',
+        run: () => this.openTimezoneMenu({ getBoundingClientRect: () => ({ right: window.innerWidth - 12, top: window.innerHeight - 40 }) }) },
+      { id: 'layout', sec: 'Workspace', icon: ICON.template, label: 'Layout: ' + ws.name, short: ws.name, run: (b) => this.openWorkspaceDropdown(b) },
+      { id: 'grid', sec: 'Workspace', icon: ICON.fullscreen, label: 'Panel grid', short: 'Grid', run: (b) => this.openLayoutDropdown(b) },
+      { id: 'settings', sec: 'Workspace', icon: ICON.gear, label: 'Settings', short: 'Settings', run: () => this.openSettingsModal() },
+      { id: 'snapshot', sec: 'Workspace', icon: ICON.camera, label: 'Snapshot (PNG)', short: 'Snapshot', run: () => this.takeScreenshot() },
+      { id: 'fullscreen', sec: 'Workspace', icon: ICON.fullscreen, label: 'Fullscreen', short: 'Fullscreen', run: () => this.toggleFullscreen() },
+      { id: 'logout', sec: 'Workspace', icon: ICON.logout, label: 'Log out', short: 'Log out',
+        run: async () => { try { await fetch('/api/logout'); } catch (e) { /* */ } location.href = '/login.html'; } },
+    ];
+  }
+
+  togglePin(id) {
+    const pins = this.state.topPins;
+    this.state.topPins = pins.includes(id) ? pins.filter((x) => x !== id) : [...pins, id];
+    this.renderTopbar();
+    this.saveSoon();
+  }
+
+  // Pinned Menu options, in the order they were added; hover shows × to remove
+  pinnedButtons() {
+    const actions = this.menuActions();
+    return this.state.topPins.map((id) => {
+      const a = actions.find((x) => x.id === id);
+      if (!a) return null;
+      return h('span', { class: 'tb-pin tb-desk' },
+        h('button', {
+          class: 'tb-btn' + (a.active ? ' active' : ''),
+          title: a.label,
+          onclick: (e) => { a.run(e.currentTarget); if (a.redraw) this.renderTopbar(); },
+          oncontextmenu: (e) => { e.preventDefault(); this.togglePin(id); },
+        }, h('span', { html: a.icon }), h('span', {}, a.short)),
+        h('button', { class: 'tb-unpin', title: 'Remove from top bar', onclick: () => this.togglePin(id) }, '×'),
+      );
+    }).filter(Boolean);
+  }
+
+  openTopMenu(btn, scrollTop = 0) {
+    const r = btn.getBoundingClientRect();
+    let menu = null;
+    const star = (id) => {
+      const on = this.state.topPins.includes(id);
+      return h('button', {
+        class: 'pin-star' + (on ? ' on' : ''),
+        title: on ? 'Remove from top bar' : 'Show in top bar',
+        onclick: (e) => {
+          e.stopPropagation();
+          const top = menu.scrollTop;
+          this.togglePin(id);
+          this.openTopMenu(this.topbar.querySelector('.tb-menu-btn'), top); // the top bar was re-drawn
+        },
+      }, on ? '★' : '☆');
+    };
+    const sec = (title, pinId) => h('div', { class: 'pop-sec pin-sec' }, h('span', {}, title), pinId ? star(pinId) : null);
+    const row = (a) => h('div', { class: 'pop-item' + (a.active ? ' active' : ''), style: { display: 'flex', alignItems: 'center', gap: '10px' },
+      onclick: () => { this.closePop(); a.run(btn); if (a.redraw) this.renderTopbar(); } },
+      h('span', { html: a.icon, style: { display: 'inline-flex', width: '18px' } }), h('span', {}, a.label), star(a.id));
+    const actions = this.menuActions();
+    const rows = (name) => actions.filter((a) => a.sec === name).map(row);
+    menu = h('div', { class: 'pop-menu', style: { right: window.innerWidth - r.right + 'px', top: r.bottom + 4 + 'px', minWidth: '260px' } },
+      h('div', { class: 'pop-hint', style: { padding: '4px 10px' } }, '☆ = show in top bar'),
+      ...rows(''),
+      sec('Trade', 'trade'),
       h('div', { style: { display: 'flex', gap: '6px', padding: '2px 6px 6px' } },
         h('button', { class: 'btn-buy-sm', style: { flex: 1 }, onclick: () => { this.closePop(); this.quickTrade('buy'); } }, 'BUY'),
         h('button', { class: 'btn-sell-sm', style: { flex: 1 }, onclick: () => { this.closePop(); this.quickTrade('sell'); } }, 'SELL')),
-      h('div', { class: 'pop-sec' }, 'Chart'),
-      row(ICON.plus, 'Markets', sub((b) => this.openMarketsDropdown(b))),
-      row(ICON['ct_' + ct] || ICON.ct_candles, 'Chart style (Candles…)', sub((b) => this.openChartTypeDropdown(b))),
-      row(ICON.ct_nogap, ct === 'nogap' ? 'NoGap — ON' : 'NoGap', () => { this.closePop(); if (!c) return; c.setType(ct === 'nogap' ? 'candles' : 'nogap'); this.renderTopbar(); this.toast(ct === 'nogap' ? 'NoGap OFF' : 'NoGap ON — opens glued to prior close'); }, ct === 'nogap'),
-      row(ICON.template, 'Templates', sub((b) => this.openTemplatesDropdown(b))),
-      row(ICON.alert, 'Alert', () => { this.closePop(); this.openAlertModal(); }),
-      row(ICON.replay, 'Replay', () => { this.closePop(); this.toggleReplay(); }, !!(c && c.replay)),
-      h('div', { class: 'pop-sec' }, 'Range'),
-      h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '4px', padding: '2px 6px 6px' } },
-        ...QUICK_RANGES.map((r) => h('button', { class: 'tb-pill', title: `Switch to ${r.lbl} view`, onclick: () => { this.closePop(); this.applyQuickRange(r); } }, r.lbl))),
-      h('div', { class: 'pop-sec' }, 'Panels & scale'),
-      row(ICON.template, 'Paper Trading', () => { this.closePop(); toggleTab('trading'); }, this.state.bottomTab === 'trading'),
-      row(ICON.template, 'Journal & Advisor', () => { this.closePop(); toggleTab('journal'); }, this.state.bottomTab === 'journal'),
-      row(ICON.template, 'Stock / Crypto Screener', () => { this.closePop(); toggleTab('screener'); }, this.state.bottomTab === 'screener'),
-      row(ICON.indicator, 'Pine Script Editor', () => { this.closePop(); toggleTab('pine'); }, this.state.bottomTab === 'pine'),
-      row(ICON.indicator, 'Log scale', () => { this.closePop(); if (c) c.toggleLog(); }, !!(c && c.state.logScale)),
-      row(ICON.fullscreen, 'Auto-fit scale', () => { this.closePop(); if (c) c.resetView(); }),
-      row(ICON.fullscreen, 'Show all zones (boxes) on this chart', () => { this.closePop(); this.showAllZones(); }),
-      row(ICON.alert, `NSE ${nseStatus(Date.now()).label} · ${fmtClock(Date.now())} — time zone…`, () => { this.closePop(); this.openTimezoneMenu({ getBoundingClientRect: () => ({ right: window.innerWidth - 12, top: window.innerHeight - 40 }) }); }),
-      h('div', { class: 'pop-sec' }, 'Workspace'),
-      row(ICON.template, 'Layout: ' + ws.name, sub((b) => this.openWorkspaceDropdown(b))),
-      row(ICON.fullscreen, 'Panel grid', sub((b) => this.openLayoutDropdown(b))),
-      row(ICON.gear, 'Settings', () => { this.closePop(); this.openSettingsModal(); }),
-      row(ICON.camera, 'Snapshot (PNG)', () => { this.closePop(); this.takeScreenshot(); }),
-      row(ICON.fullscreen, 'Fullscreen', () => { this.closePop(); this.toggleFullscreen(); }),
-      row(ICON.logout, 'Log out', async () => { try { await fetch('/api/logout'); } catch (e) { /* */ } location.href = '/login.html'; }),
+      sec('Chart'),
+      ...rows('Chart'),
+      sec('Range', 'range'),
+      this.rangePills(() => this.closePop()),
+      sec('Panels & scale'),
+      ...rows('Panels & scale'),
+      sec('Workspace'),
+      ...rows('Workspace'),
     );
     this.showPop(menu);
+    menu.scrollTop = scrollTop;
+  }
+
+  rangePills(after = () => {}) {
+    return h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '4px', padding: '2px 6px 6px' } },
+      ...QUICK_RANGES.map((r) => h('button', { class: 'tb-pill', title: `Switch to ${r.lbl} view`, onclick: () => { after(); this.applyQuickRange(r); } }, r.lbl)));
+  }
+
+  // Trade and Range are button groups, not single actions
+  pinnedGroups() {
+    const wrap = (id, ...kids) => h('span', { class: 'tb-pin tb-desk' }, ...kids,
+      h('button', { class: 'tb-unpin', title: 'Remove from top bar', onclick: () => this.togglePin(id) }, '×'));
+    return this.state.topPins.map((id) => {
+      if (id === 'trade') return wrap(id,
+        h('button', { class: 'btn-buy-sm', title: 'Quick Market Buy 1 Qty', onclick: () => this.quickTrade('buy') }, 'BUY'),
+        h('button', { class: 'btn-sell-sm', title: 'Quick Market Sell 1 Qty', onclick: () => this.quickTrade('sell') }, 'SELL'));
+      if (id === 'range') return wrap(id, this.rangePills());
+      return null;
+    }).filter(Boolean);
   }
 
   // ================================================================ Left Drawing Toolbar
@@ -1912,6 +1991,20 @@ export class App {
     this.popRoot.innerHTML = '';
     const backdrop = h('div', { class: 'pop-backdrop', onclick: () => this.closePop() });
     this.popRoot.append(backdrop, el);
+    // keep popups on screen: menus anchored near the right or bottom edge would be cut off
+    // (phone styles position popups themselves)
+    if (el.classList.contains('pop-menu') && !this.mq?.matches) {
+      const gap = 8;
+      const x = el.offsetLeft;
+      // measure at the left edge: near the right edge the menu is squeezed and reports a smaller width
+      el.style.left = '0px';
+      el.style.right = 'auto';
+      el.style.left = Math.max(gap, Math.min(x, window.innerWidth - el.offsetWidth - gap)) + 'px';
+      if (el.offsetTop + el.offsetHeight > window.innerHeight - gap || el.offsetTop < gap) {
+        el.style.top = Math.max(gap, Math.min(el.offsetTop, window.innerHeight - el.offsetHeight - gap)) + 'px';
+        el.style.bottom = 'auto';
+      }
+    }
   }
   closePop() { this.popRoot.innerHTML = ''; }
 

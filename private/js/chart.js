@@ -316,7 +316,9 @@ export class Chart extends Emitter {
     this.scales = {};
     this.requestRender();
   }
-  scrollToLatest() { if (this._stale) { this._stale = false; this.load(); return; } this.view.right = this.data.length - 1 + this.app.settings.rightMargin; this.requestRender(); }
+  // keep candle height steady while moving around; AUTO (corner or double-click the price axis) re-fits
+  lockPriceScale() { if (this.scales.main) this.scales.main.auto = false; }
+  scrollToLatest() { if (this._stale) { this._stale = false; this.load(); return; } this.scales.main = { auto: true }; this.view.right = this.data.length - 1 + this.app.settings.rightMargin; this.requestRender(); }
   get plotW() { return this.W - AXIS_W; }
   get plotH() { return this.H - TIME_H; }
   i2x(i) { return this.plotW - (this.view.right - i) * this.view.spacing - this.view.spacing / 2; }
@@ -1082,7 +1084,7 @@ export class Chart extends Emitter {
     const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
     const mx = (a.x + b.x) / 2;
     if (!this._pinch) {
-      this.drag = null; this.creating = null;
+      this.drag = null; this.creating = null; this.lockPriceScale();
       this._pinch = { dist, sp: this.view.spacing, anchorI: this.x2i(Math.min(mx, this.plotW)) };
       return true;
     }
@@ -1191,6 +1193,7 @@ export class Chart extends Emitter {
       this.requestRender();
     } else if (dr) {
       if (dr.type === 'pan') {
+        if (Math.hypot(x - dr.x0, y - dr.y0) > 3) this.lockPriceScale(); // a plain click must not lock it
         this.view.right = dr.right - (x - dr.x0) / this.view.spacing;
         const sc = this.scales[dr.pane];
         if (sc && !sc.auto) {
@@ -1272,6 +1275,7 @@ export class Chart extends Emitter {
       else { const mid = (pane.min + pane.max) / 2, half = ((pane.max - pane.min) / 2) * k; sc.min = mid - half; sc.max = mid + half; }
       this.requestRender(); return;
     }
+    this.lockPriceScale();
     if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey) {
       const d = e.shiftKey ? e.deltaY : e.deltaX;
       this.view.right += d / this.view.spacing; this.requestRender(); this.app.syncTime(this); return;
@@ -1335,7 +1339,7 @@ export class Chart extends Emitter {
     this.scales = {}; this.requestRender();
     return rs.length;
   }
-  goToTime(t) { const i = this.timeToIdx(t); const vis = this.plotW / this.view.spacing; this.view.right = i + vis / 2; this.requestRender(); }
+  goToTime(t) { const i = this.timeToIdx(t); const vis = this.plotW / this.view.spacing; this.scales.main = { auto: true }; this.view.right = i + vis / 2; this.requestRender(); }
 
   async fetchOlder() {
     this.loadingMore = true;
@@ -1351,7 +1355,7 @@ export class Chart extends Emitter {
   replayStart() { this.replay = { selecting: true, idx: null, playing: false, speed: 1 }; this.buildLegend(); this.requestRender(); }
   replaySelect(i) {
     this.replay.selecting = false; this.replay.idx = i; this.ver++; this.indCache.clear();
-    this.view.right = i + this.app.settings.rightMargin + 10; this.buildLegend(); this.requestRender(); this.emit('replay');
+    this.scales.main = { auto: true }; this.view.right = i + this.app.settings.rightMargin + 10; this.buildLegend(); this.requestRender(); this.emit('replay');
   }
   replayStep(n = 1) {
     if (!this.replay || this.replay.idx == null) return;

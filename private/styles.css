@@ -266,6 +266,17 @@ button { cursor: pointer; display: inline-flex; align-items: center; gap: 5px; t
 }
 .tb-saved.on { color: var(--up); opacity: 1; text-shadow: var(--up-glow); }
 .pop-hint { margin-left: auto; font-size: 10px; color: var(--text-muted); }
+/* Menu options pinned to the desktop top bar */
+.tb-pins { display: flex; align-items: center; gap: 3px; flex: 0 1 auto; min-width: 0; height: 100%; overflow-x: auto; scrollbar-width: none; }
+.tb-pins .tb-pill, .tb-pins button { flex-shrink: 0; }
+.tb-pins > .tb-pin > div { flex-wrap: nowrap !important; }
+.tb-pin { position: relative; display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; padding-right: 4px; }
+.tb-unpin { position: absolute; top: -4px; right: 0; width: 14px; height: 14px; padding: 0; border-radius: 50%; justify-content: center; font-size: 11px; line-height: 1; background: var(--panel-solid); border: 1px solid var(--border); color: var(--text-dim); opacity: 0; }
+.tb-pin:hover .tb-unpin, .tb-unpin:focus-visible { opacity: 1; }
+.tb-unpin:hover { color: var(--down); }
+.pin-star { margin-left: auto; padding: 0 4px; background: none; border: 0; cursor: pointer; font-size: 14px; color: var(--text-muted); }
+.pin-star.on { color: #ffc400; }
+.pin-sec { display: flex; align-items: center; }
 
 /* Floating ★ favorites toolbar ON the chart (draggable) */
 .chart-favbar {
