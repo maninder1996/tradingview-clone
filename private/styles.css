@@ -1002,6 +1002,7 @@ kbd {
   .ss-acts { display: flex; align-items: center; gap: 0; flex: none; }
   .ss-btn { height: 40px; min-width: 40px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; color: var(--text); background: none; border: 0; font-weight: 700; font-size: 15px; }
   .ss-btn svg { width: 22px; height: 22px; }
+  .ss-btn.active { color: var(--accent); }
   .ss-iv { padding: 0 10px; }
   .pop-backdrop { background: rgba(0, 0, 0, .45); }
   .m-sheet {

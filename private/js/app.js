@@ -414,8 +414,11 @@ export class App {
     const ib = (html, title, fn, cls = '') => h('button', { class: 'ss-btn ' + cls, title, html, onclick: fn });
     this.ivLbl = h('span', {}, this.active ? ivInfo(this.active.state.interval).short : '');
     const ivBtn = h('button', { class: 'ss-btn ss-iv', title: 'Timeframe', onclick: (e) => this.openIntervalDropdown(e.currentTarget) }, this.ivLbl);
+    // phones have no left toolbar, so the ruler lives here; tapping it again turns it off
+    this.msRuler = ib(ICON.t_measure, 'Measure (price, %, bars)', () => this.setTool(this.state.tool === 'measure' ? 'cross' : 'measure'), this.state.tool === 'measure' ? 'active' : '');
     return h('div', { class: 'ss-acts' },
       ivBtn,
+      this.msRuler,
       ib(ICON.pencil, 'Analysis hub', () => this.openAnalysisHub()),
       ib(ICON.indicator, 'Indicators', () => this.openIndicatorsModal()),
     );
@@ -481,7 +484,7 @@ export class App {
 
   /** Drawings bottom sheet (mobile): search + category tabs + tool tiles */
   openDrawingsSheet() {
-    const CATS = { cursor: 'Cursors', lines: 'Trend tools', channels: 'Channels', fib: 'Fibonacci', shapes: 'Shapes', text: 'Text & marks', projection: 'Projection' };
+    const CATS = { cursor: 'Cursors', lines: 'Trend tools', channels: 'Channels', fib: 'Fibonacci', shapes: 'Shapes', text: 'Text & marks', projection: 'Measure & Position' };
     let cat = 'lines', q = '';
     const tabs = h('div', { class: 'ms-tabs' });
     const grid = h('div', { class: 'ms-grid' });
@@ -762,7 +765,9 @@ export class App {
 
     for (const grp of TOOL_GROUPS) {
       const prefer = grp.id === 'projection' ? 'long' : grp.items[0];
-      const curId = grp.items.includes(this.state.tool) ? this.state.tool : (this.groupCurrentTool[grp.id] || prefer);
+      // 'measure' has its own ruler button below, so a group icon never takes it over
+      const picked = grp.items.includes(this.state.tool) ? this.state.tool : this.groupCurrentTool[grp.id];
+      const curId = picked && picked !== 'measure' ? picked : prefer;
       this.groupCurrentTool[grp.id] = curId;
       const isAct = this.state.tool === curId;
       const row = h('div', { class: 'lb-row' },
@@ -770,7 +775,12 @@ export class App {
           class: 'lb-btn' + (isAct ? ' active' : ''),
           title: toolName(curId) + ' — right-click to pin on chart ★ bar',
           html: ICON['t_' + curId] || ICON.pencil,
-          onclick: () => this.setTool(curId),
+          onclick: () => {
+            // measure before setTool(): it re-renders the toolbar and detaches this row
+            const rect = row.getBoundingClientRect();
+            this.setTool(curId);
+            if (grp.items.length > 1) this.openToolGroupFlyout(grp, { getBoundingClientRect: () => rect });
+          },
           oncontextmenu: (e) => { e.preventDefault(); this.pinFavTool(curId); },
         }),
         grp.items.length > 1
@@ -784,6 +794,14 @@ export class App {
       );
       this.leftbar.append(row);
     }
+
+    this.leftbar.append(h('button', {
+      class: 'lb-btn' + (this.state.tool === 'measure' ? ' active' : ''),
+      title: 'Measure (price, %, bars) — right-click to pin on chart ★ bar',
+      html: ICON.t_measure,
+      onclick: () => this.setTool('measure'),
+      oncontextmenu: (e) => { e.preventDefault(); this.pinFavTool('measure'); },
+    }));
 
     this.leftbar.append(h('div', { class: 'lb-sep' }));
 
@@ -878,6 +896,7 @@ export class App {
 
   setTool(t) {
     this.state.tool = t;
+    this.msRuler?.classList.toggle('active', t === 'measure');
     if (this.active && this.active.creating) this.active.cancelCreate();
     this.renderLeftbar();
     this.refreshChartFavBars();
