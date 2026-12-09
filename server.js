@@ -372,7 +372,16 @@ async function scanZones(user) {
       out.checked++;
       const kind = zoneKind(z.style.text);
       let top = Math.max(z.pts[0].p, z.pts[1].p), bot = Math.min(z.pts[0].p, z.pts[1].p);
-      if (z.type !== 'rect') { const lv = kind === 'supply' ? top : bot; top = bot = lv; } // labelled line: supply = top end, demand = bottom end
+      if (z.type !== 'rect') { // labelled line: supply = top end, demand = bottom end, trailing the highest high / lowest low since the line was set
+        let lv = kind === 'supply' ? top : bot;
+        try {
+          const t0 = Math.min(z.pts[0].t, z.pts[1].t);
+          const hist = await yahooHistory(ys, '1D', false);
+          for (const b of (hist.bars || []).slice(0, -1)) if (b.t >= t0 - 864e5) // today's still-forming candle is excluded, so a fresh high alone doesn't fire the alert
+             lv = kind === 'supply' ? Math.max(lv, b.h) : Math.min(lv, b.l);
+        } catch (e) { /* keep the line's own price */ }
+        top = bot = lv;
+      }
       const hi = Math.max(q.price, q.high != null ? q.high : q.price), lo = Math.min(q.price, q.low != null ? q.low : q.price);
       const near = 0.01; // 1% = "approaching"
       const hit = kind === 'supply' ? hi >= bot * (1 - near) && lo <= top : lo <= top * (1 + near) && hi >= bot;

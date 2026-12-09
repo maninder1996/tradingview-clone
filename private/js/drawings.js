@@ -101,13 +101,27 @@ function textBox(ctx, X, d, p) {
 // Supply / demand marker on a line drawing: a line labelled SUPPLY marks its TOP price as the supply level, DEMAND marks its BOTTOM.
 // With "follow candles" on, that price runs as a horizontal level to the right edge — so it keeps going day by day with the candles.
 export const ZONE_LINES = ['trend', 'ray', 'extended', 'infoline', 'arrowline'];
-export function zoneLevel(ctx, X, d) {
-  if (!d.style.extend || !ZONE_LINES.includes(d.type) || !d.pts || d.pts.length < 2) return;
+export function zoneInfo(X, d) {
+  if (!d.style.extend || !ZONE_LINES.includes(d.type) || !d.pts || d.pts.length < 2) return null;
   const t = d.style.text || ''; const demand = /demand|buy/i.test(t) && !/supply|sell/i.test(t);
-  const pt = d.pts[0].p >= d.pts[1].p ? (demand ? d.pts[1] : d.pts[0]) : (demand ? d.pts[0] : d.pts[1]);
-  const a = X.px(pt); ctx.save(); stroke(ctx, d, Math.max(1.5, d.style.width || 1));
+  const hiEnd = d.pts[0].p >= d.pts[1].p ? d.pts[0] : d.pts[1], loEnd = hiEnd === d.pts[0] ? d.pts[1] : d.pts[0];
+  const base = demand ? loEnd : hiEnd, other = demand ? hiEnd : loEnd;
+  // trail: when the market keeps going up, the supply level climbs to the highest high since the line was set (demand: lowest low)
+  const ex = X.trail ? X.trail(base.t, demand) : null;
+  const moved = !!ex && (demand ? ex.p < base.p : ex.p > base.p);
+  const pt = moved ? ex : base; d.style.lvl = pt.p; // cached so the Zones list can show the current level
+  return { pt, base, other, moved, text: t };
+}
+export function zoneLevel(ctx, X, d, info = zoneInfo(X, d)) {
+  if (!info) return;
+  const { pt, base, other, moved, text } = info; const a = X.px(pt);
+  ctx.save(); stroke(ctx, d, Math.max(1.5, d.style.width || 1));
+  if (moved) { // the line itself rides up to the latest top, keeping its original pixel length
+    const len = Math.abs(X.px(base).y - X.px(other).y), dir = other.p < base.p ? 1 : -1;
+    ctx.setLineDash([]); line(ctx, a, { x: a.x, y: a.y + dir * len });
+  }
   ctx.setLineDash([8, 5]); line(ctx, a, { x: Math.max(X.W, a.x), y: a.y });
-  if (t) label(ctx, `${t} ${X.fmt(pt.p)}`, X.W - 6, a.y - 2, { color: d.style.color, bg: 'rgba(9, 12, 26, 0.78)', align: 'right', base: 'bottom', font: '700 10px Inter, system-ui, sans-serif' });
+  if (text) label(ctx, `${text} ${X.fmt(pt.p)}`, X.W - 6, a.y - 2, { color: d.style.color, bg: 'rgba(9, 12, 26, 0.78)', align: 'right', base: 'bottom', font: '700 10px Inter, system-ui, sans-serif' });
   ctx.restore();
 }
 

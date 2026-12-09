@@ -1,7 +1,7 @@
 // Canvas chart engine: multi-pane price/indicator rendering, scales, crosshair, drawings & interaction.
 import { h, Emitter, clamp, uid, niceStep, fmtPrice, fmtPlain, fmtVol, fmtTime, fmtDuration, ivInfo, isIntraday, tparts, tzOffset, MONTHS, precisionFor, store } from './utils.js';
 import { INDICATORS, createIndicator, indicatorLabel, sessionDefs, inSession } from './indicators.js';
-import { TOOLS, TOOL_GROUPS, toolName, DEFAULT_STYLE, TOOL_DEFAULTS, label as drawLabel, alpha, roundRect, zoneLevel } from './drawings.js';
+import { TOOLS, TOOL_GROUPS, toolName, DEFAULT_STYLE, TOOL_DEFAULTS, label as drawLabel, alpha, roundRect, zoneLevel, zoneInfo } from './drawings.js';
 import { getBars, subscribe, loadMore, quotes } from './data.js';
 import { getSymbol, shortName } from './symbols.js';
 import { ICON } from './icons.js';
@@ -812,6 +812,14 @@ export class Chart extends Emitter {
     return {
       W: this.plotW, top: main.top, bottom: main.top + main.h,
       px: (pt) => ({ x: self.i2x(self.timeToIdx(pt.t)), y: self.p2y(main, pt.p) }),
+      trail: (t, demand) => { // highest high (lowest low) from time t to the latest candle
+        const bars = self.srcBars; let best = null;
+        for (let i = Math.max(0, Math.floor(self.timeToIdx(t))); i < bars.length; i++) {
+          const v = demand ? bars[i].l : bars[i].h;
+          if (v != null && (best === null || (demand ? v < best.p : v > best.p))) best = { t: self.idxToTime(i), p: v };
+        }
+        return best;
+      },
       idx: (t) => self.timeToIdx(t), time: (i) => self.idxToTime(i), i2x: (i) => self.i2x(i),
       p2y: (p) => self.p2y(main, p), fmt: (p) => fmtPrice(p, precisionFor(Math.abs(p) > 1 ? 2 : p)),
       span: (t0, t1) => fmtDuration(Math.abs(t1 - t0)), visibleRange: main.max - main.min,
@@ -827,7 +835,11 @@ export class Chart extends Emitter {
       if (d.hidden) continue;
       const tool = TOOLS[d.type]; if (!tool) continue;
       ctx.save();
-      try { tool.draw(ctx, X, d); zoneLevel(ctx, X, d); } catch (e) { console.error(e); }
+      try {
+        const zi = zoneInfo(X, d);
+        if (zi && zi.moved) ctx.globalAlpha = 0.28; // old copy of the line fades once the supply line has moved up
+        tool.draw(ctx, X, d); ctx.globalAlpha = 1; zoneLevel(ctx, X, d, zi);
+      } catch (e) { console.error(e); }
       ctx.restore();
       const sel = d === this.selected || d === (this.creating && this.creating.d) || d === this.hoverDrawing;
       if (sel) {

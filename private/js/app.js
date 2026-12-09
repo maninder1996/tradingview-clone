@@ -1486,7 +1486,7 @@ export class App {
         if ((d.type !== 'rect' && !isLine) || !d.pts || d.pts.length < 2) continue;
         const kind = this.zoneKind(d.style?.text); if (!kind) continue;
         let top = Math.max(d.pts[0].p, d.pts[1].p), bot = Math.min(d.pts[0].p, d.pts[1].p);
-        if (isLine) { const lv = kind === 'supply' ? top : bot; top = bot = lv; } // a labelled line = one price level (supply: top end, demand: bottom end)
+        if (isLine) { let lv = kind === 'supply' ? top : bot; if (d.style.lvl != null) lv = kind === 'supply' ? Math.max(lv, d.style.lvl) : Math.min(lv, d.style.lvl); top = bot = lv; } // a labelled line = one price level (supply: top end, demand: bottom end)
         out.push({ sym, d, kind, top, bot, isLine });
       }
     }
