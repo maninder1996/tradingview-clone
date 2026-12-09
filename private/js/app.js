@@ -634,6 +634,7 @@ export class App {
       h('span', { html: ICON.alert }),
       h('span', { class: 'tb-hide-md' }, 'Alert'),
     );
+    const supplyBtn = h('button', { class: 'tb-btn', title: 'Supply / Demand zones — which stocks are pending', onclick: () => this.openZonesPopup() }, h('span', { html: ICON.alert }), h('span', {}, 'Supply'));
     const replayBtn = h('button', { class: 'tb-btn' + (c && c.replay ? ' active' : ''), title: 'Bar Replay', onclick: () => this.toggleReplay() },
       h('span', { html: ICON.replay }),
       h('span', { class: 'tb-hide-md' }, 'Replay'),
@@ -694,7 +695,7 @@ export class App {
       ctBtn, nogapBtn, sepM(),
       indBtn, tplBtn, sep(),
       alertBtn, replayBtn, sepM(),
-      undoBtn, redoBtn,
+      supplyBtn, undoBtn, redoBtn,
       // own scrolling strip, so many pins never push the Menu button off screen
       h('div', { class: 'tb-pins tb-desk', onwheel: (e) => { e.currentTarget.scrollLeft += e.deltaY; } }, ...this.pinnedButtons(), ...this.pinnedGroups()),
       h('div', { class: 'tb-spacer' }),
@@ -741,6 +742,8 @@ export class App {
       { id: 'log', sec: 'Panels & scale', icon: ICON.indicator, label: 'Log scale', short: 'Log', active: !!(c && c.state.logScale), redraw: true, run: () => { if (c) c.toggleLog(); } },
       { id: 'autofit', sec: 'Panels & scale', icon: ICON.fullscreen, label: 'Auto-fit scale', short: 'Auto-fit', run: () => { if (c) c.resetView(); } },
       { id: 'zones', sec: 'Panels & scale', icon: ICON.fullscreen, label: 'Show all zones (boxes) on this chart', short: 'Zones', run: () => this.showAllZones() },
+      { id: 'zonelist', sec: 'Panels & scale', icon: ICON.alert, label: `Supply / Demand list (${this.allZones().length})`, short: 'Supply list',
+        run: () => this.openZonesPopup() },
       { id: 'timezone', sec: 'Panels & scale', icon: ICON.alert, label: `NSE ${nseStatus(Date.now()).label} · ${fmtClock(Date.now())} — time zone…`, short: 'Time zone',
         run: () => this.openTimezoneMenu({ getBoundingClientRect: () => ({ right: window.innerWidth - 12, top: window.innerHeight - 40 }) }) },
       { id: 'layout', sec: 'Workspace', icon: ICON.template, label: 'Layout: ' + ws.name, short: ws.name, run: (b) => this.openWorkspaceDropdown(b) },
@@ -1492,18 +1495,77 @@ export class App {
     }
     return out;
   }
-  renderZonesTab() {
-    clearInterval(this._zoneTimer);
-    if (this.state.rightTab === 'zones') this._zoneTimer = setInterval(() => { if (this.state.rightTab === 'zones') this.renderRightPanel(); else clearInterval(this._zoneTimer); }, 15000);
+  openZonesPopup() {
+    this.updateQuoteSubscriptions();
+    if (this._zoneDemo === undefined) this._zoneDemo = true; // demo rows on by default so the layout can be checked (hide with the button)
+    const mine = h('div', {}, h('div', { class: 'empty-hint' }, 'Loading your supply lines…'));
+    const auto = h('div', {});
+    const bar = h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', margin: '4px 0 8px' } });
+    const box = h('div', { class: 'rp-body', style: { maxHeight: '70vh', overflow: 'auto' } }, bar, mine, auto);
+    this.showModal('Supply / Demand — my lines', box, '640px');
+    this.refreshLineLevels().finally(() => { if (box.isConnected) { mine.innerHTML = ''; this.renderZonesTab(mine); } });
+    const more = h('button', { class: 'tb-btn', onclick: () => { more.remove(); auto.append(h('div', { class: 'empty-hint' }, 'Scanning your watchlist for pending supply…')); this.scanPendingSupply(auto); } }, '🔍 Also auto-scan my watchlist for other pending supply');
+    const demo = h('button', { class: 'tb-btn', onclick: () => { this._zoneDemo = !this._zoneDemo; demo.textContent = this._zoneDemo ? '🧪 Hide demo data' : '🧪 Show demo data'; mine.innerHTML = ''; this.renderZonesTab(mine); } }, this._zoneDemo ? '🧪 Hide demo data' : '🧪 Show demo data');
+    bar.append(demo, more);
+  }
+  // fake rows used only to preview the layout (web / mobile); never saved
+  demoZones() {
+    const mk = (sym, kind, bot, top, px) => ({ sym, kind, bot, top, demoPx: px, isLine: false, d: { style: { alert: kind === 'supply' } } });
+    return [
+      mk('NSE:RELIANCE', 'supply', 1593, 1612, 1350), mk('NSE:INFY', 'supply', 1271, 1279, 1253), mk('NSE:TCS', 'supply', 3333, 3350, 2980),
+      mk('NSE:SBIN', 'supply', 1228, 1235, 1231), mk('NSE:HDFCBANK', 'demand', 930, 945, 972), mk('NSE:ITC', 'supply', 320, 334, 351),
+    ];
+  }
+  // current trailing level + last price of every labelled line (works for stocks whose chart is not open)
+  async refreshLineLevels() {
+    this._px = this._px || {};
+    const lines = this.allZones().filter((z) => z.isLine);
+    if (!lines.length) return;
+    const items = lines.map((z) => ({ id: z.d.id, s: z.sym, t: Math.min(z.d.pts[0].t, z.d.pts[1].t), p: z.kind === 'supply' ? Math.max(z.d.pts[0].p, z.d.pts[1].p) : Math.min(z.d.pts[0].p, z.d.pts[1].p), k: z.kind }));
+    try {
+      const rows = await (await fetch('/api/line-levels?items=' + encodeURIComponent(JSON.stringify(items)))).json();
+      for (const r of rows) { this._px[r.symbol] = r.price; const z = lines.find((x) => x.d.id === r.id); if (z) z.d.style.lvl = r.level; }
+    } catch (e) { /* keep cached levels */ }
+  }
+  // automatic scan: watchlist stocks that have a fresh (untouched) supply zone above the price
+  async scanPendingSupply(el) {
+    const syms = this.watchlist.filter((x) => typeof x === 'string' && /^(NSE|BSE):/.test(x));
+    try {
+      const r = await fetch('/api/supply-scan?symbols=' + encodeURIComponent(syms.join(',')));
+      const rows = await r.json(); if (!r.ok) throw new Error(rows.error || 'scan failed');
+      el.innerHTML = '';
+      el.append(h('div', { class: 'wl-sec' }, `⏳ Pending supply — auto-scan of your watchlist (${rows.length} of ${syms.length} stocks)`));
+      if (!rows.length) el.append(h('div', { class: 'empty-hint' }, 'No stock in your watchlist has an untouched supply zone above its price right now.'));
+      for (const z of rows) {
+        el.append(h('div', { class: 'al-card' },
+          h('div', { class: 'al-top' },
+            h('b', { class: 'link', onclick: () => { this.closeModal(); this.setSymbolOnActive(z.symbol); } }, shortName(z.symbol)),
+            h('span', { class: 'al-cond' }, `SUPPLY ${fmtPrice(z.bot)} – ${fmtPrice(z.top)}`),
+            h('span', { class: 'al-status live' }, `${z.distPct.toFixed(1)}% above`)
+          ),
+          h('div', { class: 'al-note' }, `Price ${fmtPrice(z.price)} · formed ${fmtDateShort(z.t)} · fell ${z.drop}% from it · not revisited since`),
+          h('div', { class: 'al-actions' }, h('button', { class: 'tb-btn', title: 'Draw this as a SUPPLY box on the chart with a Telegram alert', onclick: (e) => {
+            const sym = z.symbol; this.addDrawing(sym, { id: uid(), type: 'rect', pts: [{ t: z.t, p: z.top }, { t: Date.now(), p: z.bot }], style: { color: '#f23645', width: 1, dash: 'solid', text: 'SUPPLY', extend: true, alert: true } }, this.snapshot(sym));
+            e.currentTarget.textContent = 'Tracked ✔'; e.currentTarget.disabled = true; this.saveSoon(); this.updateQuoteSubscriptions();
+          } }, 'Track + Telegram'))
+        ));
+      }
+    } catch (e) { el.innerHTML = ''; el.append(h('div', { class: 'empty-hint' }, 'Auto-scan failed: ' + (e.message || e))); }
+  }
+
+  renderZonesTab(target) { // target given → render into a pop-up window instead of the right panel
+    const modal = !!target;
+    if (!modal) clearInterval(this._zoneTimer);
+    if (!modal && this.state.rightTab === 'zones') this._zoneTimer = setInterval(() => { if (this.state.rightTab === 'zones') this.renderRightPanel(); else clearInterval(this._zoneTimer); }, 15000);
     const head = h('div', { class: 'rp-header' },
-      h('span', { class: 'rp-title' }, 'Supply / Demand zones'),
+      h('span', { class: 'rp-title' }, 'My supply / demand lines & boxes'),
       h('button', { class: 'tb-btn', title: 'Send a test message to your Telegram', onclick: async () => {
         try { const r = await fetch('/api/telegram-test'); const j = await r.json(); this.toast(r.ok ? 'Telegram test sent ✔' : 'Telegram: ' + (j.error || 'failed'), r.ok ? 'success' : 'warn'); } catch (e) { this.toast('Telegram test failed', 'warn'); }
       } }, 'Test Telegram')
     );
     const body = h('div', { class: 'rp-body' });
-    const rows = this.allZones().map((z) => {
-      const px = quotes.get(z.sym)?.price;
+    const rows = [...this.allZones(), ...(this._zoneDemo ? this.demoZones() : [])].map((z) => {
+      const px = z.demoPx ?? quotes.get(z.sym)?.price ?? this._px?.[z.sym];
       let state = 'nodata', dist = Infinity;
       if (px != null) {
         const farSide = z.kind === 'supply' ? z.bot : z.top; // supply waits above price, demand waits below
@@ -1524,15 +1586,15 @@ export class App {
       for (const r of grp) {
         body.append(h('div', { class: 'al-card' },
           h('div', { class: 'al-top' },
-            h('b', { class: 'link', onclick: () => this.setSymbolOnActive(r.sym) }, shortName(r.sym)),
+            h('b', { class: 'link', onclick: () => { if (modal) this.closeModal(); this.setSymbolOnActive(r.sym); } }, shortName(r.sym)),
             h('span', { class: 'al-cond' }, `${r.kind === 'supply' ? 'SUPPLY' : 'DEMAND'} ${fmtPrice(r.bot)} – ${fmtPrice(r.top)}`),
             h('span', { class: 'al-status ' + (r.d.style.alert ? 'live' : 'done') }, r.d.style.alert ? 'Telegram ON' : 'Telegram off')
           ),
-          h('div', { class: 'al-note' }, r.px == null ? 'No live price yet' : `Price ${fmtPrice(r.px)}` + (st === 'pending' ? ` · ${r.dist.toFixed(1)}% away` : st === 'broken' ? ` · ${r.dist.toFixed(1)}% beyond` : ''))
+          h('div', { class: 'al-note' }, (r.demoPx != null ? 'DEMO · ' : '') + (r.px == null ? 'No live price yet' : `Price ${fmtPrice(r.px)}`) + (st === 'pending' ? ` · ${r.dist.toFixed(1)}% away` : st === 'broken' ? ` · ${r.dist.toFixed(1)}% beyond` : ''))
         ));
       }
     }
-    this.rightPanel.append(head, body);
+    (target || this.rightPanel).append(head, body);
   }
 
   renderObjectTreeTab() {

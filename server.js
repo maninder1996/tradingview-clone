@@ -329,6 +329,46 @@ async function stateApi(req, res, user) {
   } catch (e) { return send(res, 500, { error: String(e.message || e) }); }
 }
 
+// ---------------------------------------------------------------- automatic pending-supply scan
+// Supply zone = a swing high (highest of 5 bars each side) that was followed by a drop of >= 7% within 10 bars.
+// Zone = candle body top .. the high. "Pending/fresh" = price has NOT traded back into it since, and is still below it.
+function detectSupply(bars, dropPct = 7) {
+  const n = bars.length; if (n < 30) return null;
+  const last = bars[n - 1], price = last.c; let best = null;
+  for (let i = Math.max(5, n - 260); i < n - 6; i++) {
+    const hi = bars[i].h; let ok = true;
+    for (let k = i - 5; k <= i + 5; k++) if (bars[k].h > hi) { ok = false; break; }
+    if (!ok) continue;
+    let minLow = Infinity; for (let k = i + 1; k <= Math.min(n - 1, i + 10); k++) minLow = Math.min(minLow, bars[k].l);
+    const drop = (1 - minLow / hi) * 100; if (drop < dropPct) continue;
+    const top = hi, bot = Math.min(Math.max(bars[i].o, bars[i].c), top * 0.995);
+    let tested = false; for (let k = i + 1; k < n; k++) if (bars[k].h >= bot) { tested = true; break; }
+    if (tested || price >= bot) continue; // already revisited, or price is above/inside — not pending
+    const distPct = (bot / price - 1) * 100;
+    if (!best || distPct < best.distPct) best = { top, bot, t: bars[i].t, drop: +drop.toFixed(1), distPct: +distPct.toFixed(2), price };
+  }
+  return best;
+}
+async function supplyScan(symbols) {
+  const list = [...new Set(symbols)].filter((x) => yahooSymbolOf(x)).slice(0, 80);
+  const rows = await mapLimit(list, 6, async (sym) => {
+    const h = await yahooHistory(yahooSymbolOf(sym), '1D', false);
+    const z = detectSupply(h.bars || []); return z ? { symbol: sym, ...z } : null;
+  });
+  return rows.filter((r) => r && !r.error).sort((a, b) => a.distPct - b.distPct);
+}
+
+// current trailing level + last price for the user's labelled supply/demand lines (so the list works for stocks whose chart is not open)
+async function lineLevels(items) {
+  const rows = await mapLimit(items.slice(0, 80), 6, async (it) => {
+    const ys = yahooSymbolOf(it.s); if (!ys) return null;
+    const h = await yahooHistory(ys, '1D', false); const bars = h.bars || []; if (!bars.length) return null;
+    let lv = it.p; for (const b of bars) if (b.t >= it.t - 864e5) lv = it.k === 'demand' ? Math.min(lv, b.l) : Math.max(lv, b.h);
+    return { id: it.id, symbol: it.s, level: lv, price: bars[bars.length - 1].c };
+  });
+  return rows.filter((r) => r && !r.error);
+}
+
 // ---------------------------------------------------------------- Telegram supply / demand zone alerts
 // Env: TELEGRAM_BOT_TOKEN (from @BotFather) + TELEGRAM_CHAT_ID (your chat id). Boxes labelled SUPPLY / DEMAND with the
 // "Telegram alert" switch on (right-click the box) are checked against the live price; one message per zone per day.
@@ -416,6 +456,13 @@ async function api(url, res) {
       const syms = (p.get('symbols') || '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 80);
       const out = await mapLimit(syms, 8, quote);
       return send(res, 200, out);
+    }
+    if (url.pathname === '/api/line-levels') {
+      let items = []; try { items = JSON.parse(p.get('items') || '[]'); } catch (e) { /* bad json */ }
+      return send(res, 200, await lineLevels(Array.isArray(items) ? items : []));
+    }
+    if (url.pathname === '/api/supply-scan') {
+      return send(res, 200, await supplyScan((p.get('symbols') || '').split(',').map((x) => x.trim()).filter(Boolean)));
     }
     if (url.pathname === '/api/search') {
       const q = (p.get('q') || '').trim();
@@ -548,3 +595,4 @@ if (require.main === module) {
 module.exports = server; // Vercel needs the default export to be a server/function
 module.exports.api = api;
 module.exports.handle = handle;
+module.exports.supplyScan = supplyScan;
