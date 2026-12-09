@@ -812,10 +812,10 @@ export class Chart extends Emitter {
     return {
       W: this.plotW, top: main.top, bottom: main.top + main.h,
       px: (pt) => ({ x: self.i2x(self.timeToIdx(pt.t)), y: self.p2y(main, pt.p) }),
-      trail: (t, demand) => { // highest high (lowest low) from time t to the latest candle
+      trail: (t, demand) => { // highest body top (lowest body bottom) from time t to the latest candle
         const bars = self.srcBars; let best = null;
         for (let i = Math.max(0, Math.floor(self.timeToIdx(t))); i < bars.length; i++) {
-          const v = demand ? bars[i].l : bars[i].h;
+          const b = bars[i], v = b.o == null || b.c == null ? (demand ? b.l : b.h) : (demand ? Math.min(b.o, b.c) : Math.max(b.o, b.c)); // candle BODY, not the wick
           if (v != null && (best === null || (demand ? v < best.p : v > best.p))) best = { t: self.idxToTime(i), p: v };
         }
         return best;

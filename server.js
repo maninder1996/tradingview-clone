@@ -363,7 +363,7 @@ async function lineLevels(items) {
   const rows = await mapLimit(items.slice(0, 80), 6, async (it) => {
     const ys = yahooSymbolOf(it.s); if (!ys) return null;
     const h = await yahooHistory(ys, '1D', false); const bars = h.bars || []; if (!bars.length) return null;
-    let lv = it.p; for (const b of bars) if (b.t >= it.t - 864e5) lv = it.k === 'demand' ? Math.min(lv, b.l) : Math.max(lv, b.h);
+    let lv = it.p; for (const b of bars) if (b.t >= it.t - 864e5) lv = it.k === 'demand' ? Math.min(lv, Math.min(b.o, b.c)) : Math.max(lv, Math.max(b.o, b.c));
     return { id: it.id, symbol: it.s, level: lv, price: bars[bars.length - 1].c };
   });
   return rows.filter((r) => r && !r.error);
@@ -419,7 +419,7 @@ async function scanZones(user) {
           const t0 = Math.min(z.pts[0].t, z.pts[1].t);
           const hist = await yahooHistory(ys, '1D', false);
           for (const b of (hist.bars || []).slice(0, -1)) if (b.t >= t0 - 864e5) // today's still-forming candle is excluded, so a fresh high alone doesn't fire the alert
-             lv = kind === 'supply' ? Math.max(lv, b.h) : Math.min(lv, b.l);
+             lv = kind === 'supply' ? Math.max(lv, Math.max(b.o, b.c)) : Math.min(lv, Math.min(b.o, b.c)); // candle body, not the wick
         } catch (e) { /* keep the line's own price */ }
         top = bot = lv;
       }
