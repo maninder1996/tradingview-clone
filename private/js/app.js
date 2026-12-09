@@ -332,6 +332,7 @@ export class App {
     // Trading Sessions indicator: open/close alerts (time-based, UTC hours from the indicator settings)
     this._sessLast = Date.now();
     setInterval(() => this.checkSessionAlerts(), 5000);
+    setInterval(() => { fetch('/api/zone-scan').catch(() => {}); }, 5 * 60e3); // while the app is open: check supply/demand zones → Telegram
   }
 
   checkSessionAlerts() {
@@ -1243,6 +1244,7 @@ export class App {
     const items = [
       { id: 'watchlist', title: 'Watchlist & Symbol Details', icon: ICON.watchlist },
       { id: 'alerts', title: 'Price Alerts & Alert Log', icon: ICON.alert },
+      { id: 'zones', title: 'Supply / Demand zones — pending list', icon: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="6" rx="1"/><rect x="4" y="14" width="16" height="5" rx="1"/></svg>' },
       { id: 'tree', title: 'Object Tree (Indicators & Drawings)', icon: ICON.tree },
       { id: 'calc', title: 'India Gold / BTC / INR Calculator', icon: ICON.calc },
       { id: 'help', title: 'Keyboard Shortcuts & Guide', icon: ICON.help, modal: true },
@@ -1273,6 +1275,7 @@ export class App {
     if (!tab) return;
     if (tab === 'watchlist') this.renderWatchlistTab();
     else if (tab === 'alerts') this.renderAlertsTab();
+    else if (tab === 'zones') this.renderZonesTab();
     else if (tab === 'tree') this.renderObjectTreeTab();
     else if (tab === 'calc') this.renderCalcTab();
   }
@@ -1282,8 +1285,9 @@ export class App {
     const chartSyms = this.charts.map((c) => c.state.symbol);
     const posSyms = this.trading.positions.map((p) => p.symbol);
     const alertSyms = this.alertsMgr.alerts.filter((a) => a.active).map((a) => a.symbol);
+    const zoneSyms = this.allZones().map((z) => z.sym);
     const calcSyms = ['FX:USDINR', 'COMEX:GC1!', 'COMEX:SI1!', 'BINANCE:BTCUSDT', 'INR:GOLD10G', 'INR:SILVER1KG'];
-    quotes.setInterest('main', [...new Set([...wlSyms, ...chartSyms, ...posSyms, ...alertSyms, ...calcSyms])]);
+    quotes.setInterest('main', [...new Set([...wlSyms, ...chartSyms, ...posSyms, ...alertSyms, ...zoneSyms, ...calcSyms])]);
     this.renderSymStrip();
   }
 
@@ -1470,6 +1474,62 @@ export class App {
       }
     }
     this.rightPanel.append(head, list);
+  }
+
+  // ---- Supply / Demand zones: every box labelled SUPPLY / DEMAND on any stock, with how far price is from it
+  zoneKind(text) { return /supply|sell/i.test(text || '') ? 'supply' : /demand|buy/i.test(text || '') ? 'demand' : null; }
+  allZones() {
+    const out = [];
+    for (const [sym, list] of Object.entries(this.drawingsMap || {})) {
+      for (const d of list || []) {
+        if (d.type !== 'rect' || !d.pts || d.pts.length < 2) continue;
+        const kind = this.zoneKind(d.style?.text); if (!kind) continue;
+        out.push({ sym, d, kind, top: Math.max(d.pts[0].p, d.pts[1].p), bot: Math.min(d.pts[0].p, d.pts[1].p) });
+      }
+    }
+    return out;
+  }
+  renderZonesTab() {
+    clearInterval(this._zoneTimer);
+    if (this.state.rightTab === 'zones') this._zoneTimer = setInterval(() => { if (this.state.rightTab === 'zones') this.renderRightPanel(); else clearInterval(this._zoneTimer); }, 15000);
+    const head = h('div', { class: 'rp-header' },
+      h('span', { class: 'rp-title' }, 'Supply / Demand zones'),
+      h('button', { class: 'tb-btn', title: 'Send a test message to your Telegram', onclick: async () => {
+        try { const r = await fetch('/api/telegram-test'); const j = await r.json(); this.toast(r.ok ? 'Telegram test sent ✔' : 'Telegram: ' + (j.error || 'failed'), r.ok ? 'success' : 'warn'); } catch (e) { this.toast('Telegram test failed', 'warn'); }
+      } }, 'Test Telegram')
+    );
+    const body = h('div', { class: 'rp-body' });
+    const rows = this.allZones().map((z) => {
+      const px = quotes.get(z.sym)?.price;
+      let state = 'nodata', dist = Infinity;
+      if (px != null) {
+        const farSide = z.kind === 'supply' ? z.bot : z.top; // supply waits above price, demand waits below
+        if (px >= z.bot && px <= z.top) { state = 'inside'; dist = 0; }
+        else if (z.kind === 'supply' ? px < z.bot : px > z.top) { state = 'pending'; dist = Math.abs(farSide - px) / px * 100; }
+        else { state = 'broken'; dist = Math.abs(px - (z.kind === 'supply' ? z.top : z.bot)) / px * 100; }
+      }
+      return { ...z, px, state, dist };
+    });
+    if (!rows.length) {
+      body.append(h('div', { class: 'empty-hint' }, 'No zones yet. Draw a Rectangle, right-click it → Add label… → SUPPLY or DEMAND. It will appear here and can alert you on Telegram.'));
+    }
+    const sections = [['inside', '⚠ Price is inside the zone'], ['pending', '⏳ Pending — price has not reached the zone yet'], ['broken', '✖ Price went through the zone'], ['nodata', 'Waiting for price…']];
+    for (const [st, title] of sections) {
+      const grp = rows.filter((r) => r.state === st).sort((a, b) => a.dist - b.dist);
+      if (!grp.length) continue;
+      body.append(h('div', { class: 'wl-sec' }, `${title} (${grp.length})`));
+      for (const r of grp) {
+        body.append(h('div', { class: 'al-card' },
+          h('div', { class: 'al-top' },
+            h('b', { class: 'link', onclick: () => this.setSymbolOnActive(r.sym) }, shortName(r.sym)),
+            h('span', { class: 'al-cond' }, `${r.kind === 'supply' ? 'SUPPLY' : 'DEMAND'} ${fmtPrice(r.bot)} – ${fmtPrice(r.top)}`),
+            h('span', { class: 'al-status ' + (r.d.style.alert ? 'live' : 'done') }, r.d.style.alert ? 'Telegram ON' : 'Telegram off')
+          ),
+          h('div', { class: 'al-note' }, r.px == null ? 'No live price yet' : `Price ${fmtPrice(r.px)}` + (st === 'pending' ? ` · ${r.dist.toFixed(1)}% away` : st === 'broken' ? ` · ${r.dist.toFixed(1)}% beyond` : ''))
+        ));
+      }
+    }
+    this.rightPanel.append(head, body);
   }
 
   renderObjectTreeTab() {
@@ -2162,10 +2222,19 @@ export class App {
 
   // right-click a box / line → pick a label (Demand, Supply, Order Block…) or type your own
   labelMenu(chart, d, e) {
-    const set = (t) => { d.style.text = t; chart.requestRender(); this.saveSoon(); this.closePop(); };
+    const done = () => { chart.requestRender(); this.saveSoon(); this.closePop(); if (this.state.rightTab === 'zones') this.renderRightPanel(); this.updateQuoteSubscriptions(); };
+    const set = (t) => {
+      d.style.text = t;
+      if (d.type === 'rect' && this.zoneKind(t)) { d.style.extend = true; d.style.alert = true; } // supply/demand boxes follow the candles + alert by default
+      done();
+    };
+    const isZone = d.type === 'rect' && this.zoneKind(d.style.text);
     this.showPop(h('div', { class: 'pop-menu', style: { left: e.clientX + 'px', top: e.clientY + 'px' } },
       ...['DEMAND', 'SUPPLY', 'ORDER BLOCK', 'FRESH DEMAND', 'FRESH SUPPLY'].map((t) => h('div', { class: 'pop-item', onclick: () => set(t) }, t)),
       h('div', { class: 'pop-item', onclick: () => { this.closePop(); const t = window.prompt('Label text', d.style.text || ''); if (t != null) set(t.trim()); } }, 'Custom text…'),
+      d.type === 'rect' ? h('div', { class: 'pop-sep' }) : null,
+      d.type === 'rect' ? h('div', { class: 'pop-item', onclick: () => { d.style.extend = !d.style.extend; done(); } }, d.style.extend ? '✔ Follows candles (extend right)' : 'Follow candles (extend right)') : null,
+      isZone ? h('div', { class: 'pop-item', onclick: () => { d.style.alert = !d.style.alert; done(); } }, d.style.alert ? '✔ Telegram alert when price comes' : 'Telegram alert when price comes') : null,
       d.style.text ? h('div', { class: 'pop-item danger', onclick: () => set('') }, 'Remove label') : null));
   }
 

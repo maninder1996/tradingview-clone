@@ -1,4 +1,5 @@
 {
   "rewrites": [{ "source": "/:path*", "destination": "/api?__path=/:path*" }],
+  "crons": [{ "path": "/api/zone-scan-all", "schedule": "30 10 * * 1-5" }],
   "functions": { "api/index.js": { "maxDuration": 30, "includeFiles": "{private,public}/**" } }
 }

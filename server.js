@@ -329,6 +329,63 @@ async function stateApi(req, res, user) {
   } catch (e) { return send(res, 500, { error: String(e.message || e) }); }
 }
 
+// ---------------------------------------------------------------- Telegram supply / demand zone alerts
+// Env: TELEGRAM_BOT_TOKEN (from @BotFather) + TELEGRAM_CHAT_ID (your chat id). Boxes labelled SUPPLY / DEMAND with the
+// "Telegram alert" switch on (right-click the box) are checked against the live price; one message per zone per day.
+const TG_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
+const TG_CHAT = process.env.TELEGRAM_CHAT_ID || '';
+async function sendTelegram(text) {
+  if (!TG_TOKEN || !TG_CHAT) throw new Error('Telegram not configured (set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID)');
+  const r = await fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: TG_CHAT, text, disable_web_page_preview: true }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.ok) throw new Error(j.description || 'telegram error ' + r.status);
+  return true;
+}
+const YAHOO_INDEX = { 'NSE:NIFTY': '^NSEI', 'NSE:BANKNIFTY': '^NSEBANK', 'BSE:SENSEX': '^BSESN' };
+function yahooSymbolOf(sym) {
+  if (YAHOO_INDEX[sym]) return YAHOO_INDEX[sym];
+  const m = /^(NSE|BSE):([A-Z0-9&_-]+)$/.exec(sym);
+  return m ? m[2] + (m[1] === 'NSE' ? '.NS' : '.BO') : null; // other markets: not scanned server-side
+}
+const zoneKind = (text) => (/supply|sell/i.test(text || '') ? 'supply' : /demand|buy/i.test(text || '') ? 'demand' : null);
+const istDay = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+
+async function scanZones(user) {
+  const { data } = await stateGet(user);
+  const out = { checked: 0, sent: [] };
+  if (!data || !data.drawings) return out;
+  let drawings; try { drawings = typeof data.drawings === 'string' ? JSON.parse(data.drawings) : data.drawings; } catch (e) { return out; }
+  const memKey = user + ':zonealerts';
+  const mem = (await stateGet(memKey)).data || {};
+  const today = istDay(); let dirty = false;
+  for (const [sym, list] of Object.entries(drawings || {})) {
+    const ys = yahooSymbolOf(sym); if (!ys || !Array.isArray(list)) continue;
+    const zones = list.filter((d) => d.type === 'rect' && d.style && d.style.alert && zoneKind(d.style.text) && d.pts && d.pts.length >= 2);
+    if (!zones.length) continue;
+    let q; try { q = await quote(ys); } catch (e) { continue; }
+    if (!q || q.price == null) continue;
+    for (const z of zones) {
+      out.checked++;
+      const kind = zoneKind(z.style.text);
+      const top = Math.max(z.pts[0].p, z.pts[1].p), bot = Math.min(z.pts[0].p, z.pts[1].p);
+      const hi = Math.max(q.price, q.high != null ? q.high : q.price), lo = Math.min(q.price, q.low != null ? q.low : q.price);
+      const near = 0.01; // 1% = "approaching"
+      const hit = kind === 'supply' ? hi >= bot * (1 - near) && lo <= top : lo <= top * (1 + near) && hi >= bot;
+      if (!hit || mem[z.id] === today) continue;
+      const inside = q.price >= bot && q.price <= top;
+      const name = sym.replace(/^[A-Z]+:/, '');
+      const msg = `${kind === 'supply' ? '🔴 SUPPLY' : '🟢 DEMAND'} zone ${inside ? 'reached' : 'coming'}: ${name}\nPrice ${q.price.toFixed(2)} · zone ${bot.toFixed(2)} – ${top.toFixed(2)}`;
+      try { await sendTelegram(msg); mem[z.id] = today; dirty = true; out.sent.push(`${name} ${kind}`); } catch (e) { out.error = String(e.message || e); }
+    }
+  }
+  if (dirty) await statePut(memKey, mem);
+  return out;
+}
+async function scanAllUsers() { const res = {}; for (const u of USERS.keys()) { try { res[u] = await scanZones(u); } catch (e) { res[u] = { error: String(e.message || e) }; } } return res; }
+
 // ---------------------------------------------------------------- http
 function send(res, code, body, type = 'application/json', extra = {}) {
   res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', ...extra });
@@ -444,7 +501,18 @@ async function handle(req, res) {
   if (p === '/api/logout') return send(res, 200, { ok: true }, 'application/json', { 'Set-Cookie': cookie(req, '', 0) });
   // PWA files must be reachable without a session (the browser fetches them before/while logging in)
   if (['/manifest.webmanifest', '/sw.js', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'].includes(p)) return serveFile(res, PUB, p);
+  // scheduled scan (Vercel Cron sends "Authorization: Bearer $CRON_SECRET")
+  if (p === '/api/zone-scan-all') {
+    const sec = process.env.CRON_SECRET || '';
+    if (!sec || req.headers.authorization !== 'Bearer ' + sec) return send(res, 401, { error: 'unauthorized' });
+    return send(res, 200, await scanAllUsers());
+  }
   const user = sessionUser(req);
+  if (p === '/api/zone-scan') return user ? send(res, 200, await scanZones(user)) : send(res, 401, { error: 'login required' });
+  if (p === '/api/telegram-test') {
+    if (!user) return send(res, 401, { error: 'login required' });
+    try { await sendTelegram('✅ ChartVista: Telegram alerts are connected.'); return send(res, 200, { ok: true }); } catch (e) { return send(res, 400, { error: String(e.message || e) }); }
+  }
   if (p === '/api/me') return user ? send(res, 200, { user }) : send(res, 401, { error: 'login required' });
   if (p === '/api/state') return user ? stateApi(req, res, user) : send(res, 401, { error: 'login required' });
   if (p.startsWith('/api/')) return user ? api(url, res) : send(res, 401, { error: 'login required' });
@@ -463,6 +531,7 @@ const server = http.createServer(handle);
 if (require.main === module) {
   if (!USERS.size) console.warn('WARNING: AUTH_USERS is not set - nobody can log in. Create .env with AUTH_USERS=name:password');
   server.listen(PORT, () => console.log(`ChartVista running at http://localhost:${PORT}`));
+  if (TG_TOKEN && TG_CHAT) setInterval(() => scanAllUsers().catch(() => {}), 5 * 60e3); // local server: check zones every 5 min
 }
 
 module.exports = server; // Vercel needs the default export to be a server/function

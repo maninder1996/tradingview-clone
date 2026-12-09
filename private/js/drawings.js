@@ -257,6 +257,7 @@ export const TOOLS = {
     name: 'Rectangle', npts: 2, anchors: boxAnchors, moveAnchor: boxMoveAnchor,
     draw(ctx, X, d) {
       const r = rectOf(...d.pts.map(X.px));
+      if (d.style.extend) r.w = Math.max(r.w, X.W - r.x); // "follow candles": zone keeps running to the right edge, day by day
       ctx.fillStyle = d.style.fill || alpha(d.style.color, 0.15); ctx.fillRect(r.x, r.y, r.w, r.h);
       stroke(ctx, d); ctx.strokeRect(r.x, r.y, r.w, r.h);
       // manual label only (right-click → Add label); sits just above the box so thin boxes stay readable
