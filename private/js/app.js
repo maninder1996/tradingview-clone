@@ -1580,7 +1580,10 @@ export class App {
             h('span', { class: 'al-cond' }, `${r.kind === 'supply' ? 'SUPPLY' : 'DEMAND'} ${fmtPrice(r.bot)} – ${fmtPrice(r.top)}`),
             h('span', { class: 'al-status ' + (r.d.style.alert ? 'live' : 'done') }, r.d.style.alert ? 'Telegram ON' : 'Telegram off')
           ),
-          h('div', { class: 'al-note' }, (r.px == null ? 'No live price yet' : `Price ${fmtPrice(r.px)}`) + (st === 'pending' ? ` · ${r.dist.toFixed(1)}% away` : st === 'broken' ? ` · ${r.dist.toFixed(1)}% beyond` : '') + (r.lineBot != null ? ` · Telegram when price falls to line bottom ${fmtPrice(r.lineBot)}` : ''))
+          h('div', { class: 'al-note' }, (r.px == null ? 'No live price yet' : `Price ${fmtPrice(r.px)}`) + (st === 'pending' ? ` · ${r.dist.toFixed(1)}% away` : st === 'broken' ? ` · ${r.dist.toFixed(1)}% beyond` : '') + (r.lineBot != null ? ` · Telegram when price falls to line bottom ${fmtPrice(r.lineBot)}` : '')),
+          h('div', { class: 'al-actions' },
+            h('button', { class: 'tb-btn', onclick: () => { if (modal) this.closeModal(); this.setSymbolOnActive(r.sym); } }, 'Open chart'),
+            h('button', { class: 'tb-btn danger', title: 'Delete this supply/demand line or box', onclick: () => { this.removeDrawing(r.sym, r.d); this.updateQuoteSubscriptions(); if (modal) { target.innerHTML = ''; this.renderZonesTab(target); } else this.renderRightPanel(); } }, 'Remove'))
         ));
       }
     }

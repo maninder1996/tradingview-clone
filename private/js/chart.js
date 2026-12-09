@@ -1,7 +1,7 @@
 // Canvas chart engine: multi-pane price/indicator rendering, scales, crosshair, drawings & interaction.
 import { h, Emitter, clamp, uid, niceStep, fmtPrice, fmtPlain, fmtVol, fmtTime, fmtDuration, ivInfo, isIntraday, tparts, tzOffset, MONTHS, precisionFor, store } from './utils.js';
 import { INDICATORS, createIndicator, indicatorLabel, sessionDefs, inSession } from './indicators.js';
-import { TOOLS, TOOL_GROUPS, toolName, DEFAULT_STYLE, TOOL_DEFAULTS, label as drawLabel, alpha, roundRect, zoneLevel, zoneInfo } from './drawings.js';
+import { TOOLS, TOOL_GROUPS, toolName, DEFAULT_STYLE, TOOL_DEFAULTS, label as drawLabel, alpha, roundRect, zoneLevel, zoneInfo, zoneHit } from './drawings.js';
 import { getBars, subscribe, loadMore, quotes } from './data.js';
 import { getSymbol, shortName } from './symbols.js';
 import { ICON } from './icons.js';
@@ -1065,7 +1065,7 @@ export class Chart extends Emitter {
     if (this.app.state.drawingsHidden) return null;
     const main = this.panes[0]; if (y > main.top + main.h) return null;
     const X = this.X; const list = this.drawings;
-    for (let k = list.length - 1; k >= 0; k--) { const d = list[k]; if (d.hidden) continue; const t = TOOLS[d.type]; try { if (t && t.hit(X, d, x, y)) return d; } catch (e) { /* */ } }
+    for (let k = list.length - 1; k >= 0; k--) { const d = list[k]; if (d.hidden) continue; const t = TOOLS[d.type]; try { if ((t && t.hit(X, d, x, y)) || zoneHit(X, d, x, y)) return d; } catch (e) { /* */ } }
     return null;
   }
   hitAnchor(d, x, y, r = 8) {

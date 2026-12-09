@@ -425,7 +425,7 @@ async function scanZones(user) {
       }
       const hi = Math.max(q.price, q.high != null ? q.high : q.price), lo = Math.min(q.price, q.low != null ? q.low : q.price);
       // one record per zone per alert "round" (re-labelling / switching the alert off and on starts a new round)
-      const key = z.id + ':' + (z.style.alertRound || 0);
+      const key = z.id + ':' + (z.style.alertRound || 0) + ':' + z.pts.map((pt) => Math.round(pt.p * 100)).join(','); // new line, re-label or moving/re-measuring the line = fresh round
       const st = mem[key] && typeof mem[key] === 'object' ? mem[key] : (mem[key] = {});
       if (st.done) continue; // supply already hit its line bottom → no more messages for this line
       const name = sym.replace(/^[A-Z]+:/, '');

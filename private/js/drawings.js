@@ -112,6 +112,14 @@ export function zoneInfo(X, d) {
   const pt = moved ? ex : base; d.style.lvl = pt.p; // cached so the Zones list can show the current level
   return { pt, base, other, moved, text: t };
 }
+// the visible supply line (moved copy + dashed level) must be clickable too, otherwise it can't be selected / deleted
+export function zoneHit(X, d, x, y) {
+  const info = zoneInfo(X, d); if (!info) return false;
+  const a = X.px(info.pt);
+  if (x >= a.x - TOL && Math.abs(a.y - y) < TOL) return true; // dashed level
+  if (info.moved) { const far = X.px({ t: info.pt.t, p: info.pt.p - (info.base.p - info.other.p) }); return distSeg(x, y, a.x, a.y, a.x, far.y) < TOL; }
+  return false;
+}
 export function zoneLevel(ctx, X, d, info = zoneInfo(X, d)) {
   if (!info) return;
   const { pt, base, other, moved, text } = info; const a = X.px(pt);
