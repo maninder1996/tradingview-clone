@@ -1,9 +1,10 @@
 // Main Application Controller: Multi-chart workspace, Topbar, Left Drawing Toolbar, Right Sidebar, Bottom Dock & Modals
 import { $, $$, h, clamp, uid, debounce, fmtPrice, fmtPct, fmtVol, fmtINRShort, fmtClock, fmtDateShort, signCls, INTERVALS, ivInfo, TIMEZONES, setTimezone, getTimezone, nseStatus, store, cloud, download, beep } from './utils.js';
 import { SYMBOLS, CATEGORIES, NIFTY50, getSymbol, fromYahoo, searchLocal, shortName, DEFAULT_WATCHLIST } from './symbols.js';
-import { quotes, searchRemote } from './data.js';
+import { quotes, searchRemote, getBars } from './data.js';
 import { INDICATORS, CATEGORY_ORDER, createIndicator, indicatorLabel, sessionDefs, inSession } from './indicators.js';
 import { TOOLS, TOOL_GROUPS, toolName, ZONE_LINES } from './drawings.js';
+import { performance as perfTiles, seasonalsSvg, technicals, gaugeSvg } from './insights.js';
 import { Chart, CHART_TYPES } from './chart.js';
 import { ICON } from './icons.js';
 import { Journal, renderJournalDock, askBeforeTrade } from './journal.js';
@@ -1402,16 +1403,6 @@ export class App {
     const yrPos = hi52 > lo52 ? clamp(((price - lo52) / (hi52 - lo52)) * 100, 0, 100) : 50;
     const cls = signCls(chg);
 
-    // Performance returns from loaded bars
-    const perf = (days) => {
-      if (bars.length < 2) return null;
-      const targetT = bars[bars.length - 1].t - days * 86400e3;
-      let b = bars[0];
-      for (let i = bars.length - 1; i >= 0; i--) { if (bars[i].t <= targetT) { b = bars[i]; break; } }
-      return ((price - b.c) / b.c) * 100;
-    };
-    const p1W = perf(7), p1M = perf(30), p3M = perf(90), p6M = perf(180), p1Y = perf(365);
-
     this.detailsBox.innerHTML = `
       <div class="sd-top">
         <div class="sd-sym">${shortName(id)} <span class="sd-badge">${sym.ex}</span> <span class="sd-badge">${sym.type.toUpperCase()}</span></div>
@@ -1435,12 +1426,32 @@ export class App {
         <div><span>Volume</span><b>${fmtVol(q.volume ?? lastBar?.v)}</b></div>
         <div><span>Sector</span><b>${sym.sector || sym.type}</b></div>
       </div>
-      <div class="sd-perf">
-        ${[['1W', p1W], ['1M', p1M], ['3M', p3M], ['6M', p6M], ['1Y', p1Y]].map(([lbl, v]) => `
-          <div class="sd-pbox ${signCls(v)}"><span>${lbl}</span><b>${fmtPct(v)}</b></div>
-        `).join('')}
-      </div>
+      <div class="sd-insights" data-sym="${id}"></div>
     `;
+    this.fillInsights(id);
+  }
+
+  // TradingView-style side sections: Performance / Seasonals / Technicals, from DAILY bars (cached 10 min per symbol)
+  async fillInsights(id) {
+    const box = this.detailsBox?.querySelector('.sd-insights'); if (!box) return;
+    this._daily = this._daily || {};
+    const hit = this._daily[id];
+    const paint = (bars) => { if (box.isConnected && box.dataset.sym === id) box.innerHTML = this.insightsHtml(bars); };
+    if (hit && Date.now() - hit.t < 600e3) { paint(hit.bars); return; }
+    if (hit) paint(hit.bars); else box.innerHTML = '<div class="sd-sec">Performance</div><div class="empty-hint">Loading…</div>';
+    if (this._dailyBusy?.[id]) return; (this._dailyBusy = this._dailyBusy || {})[id] = true;
+    try { const r = await getBars(id, '1D'); this._daily[id] = { t: Date.now(), bars: r.bars || [] }; paint(this._daily[id].bars); }
+    catch (e) { if (box.isConnected) box.innerHTML = '<div class="sd-sec">Performance</div><div class="empty-hint">Daily data unavailable</div>'; }
+    finally { this._dailyBusy[id] = false; }
+  }
+  insightsHtml(bars) {
+    const perf = perfTiles(bars), tech = technicals(bars);
+    const tiles = perf ? perf.map(([l, v]) => `<div class="sd-pt ${v == null ? '' : v >= 0 ? 'up' : 'dn'}"><b>${v == null ? '—' : (v >= 0 ? '' : '−') + Math.abs(v).toFixed(2) + '%'}</b><span>${l}</span></div>`).join('') : '';
+    const row = (name, t) => `<div class="sd-trow"><span>${name}</span><b class="${t.score >= 0.1 ? 'up' : t.score <= -0.1 ? 'dn' : ''}">${t.label}</b><em>${t.sell} sell · ${t.neutral} neutral · ${t.buy} buy</em></div>`;
+    return `<div class="sd-sec">Performance</div><div class="sd-perf6">${tiles || '<div class="empty-hint">Not enough data</div>'}</div>
+      <div class="sd-sec">Seasonals</div>${seasonalsSvg(bars) || '<div class="empty-hint">Not enough history</div>'}
+      <div class="sd-sec">Technicals <small>(daily)</small></div>
+      ${tech ? `<div class="sd-gauge">${gaugeSvg(tech.summary.score, tech.summary.label)}</div>${row('Oscillators', tech.osc)}${row('Summary', tech.summary)}${row('Moving averages', tech.ma)}` : '<div class="empty-hint">Not enough history</div>'}`;
   }
 
   renderAlertsTab() {
@@ -1519,7 +1530,7 @@ export class App {
   }
   // automatic scan: watchlist stocks that have a fresh (untouched) supply zone above the price
   async scanPendingSupply(el) {
-    const syms = this.watchlist.filter((x) => typeof x === 'string' && /^(NSE|BSE):/.test(x));
+    const syms = this.watchlist.filter((x) => typeof x === 'string'); // any market: stocks, crypto, gold
     try {
       const r = await fetch('/api/supply-scan?symbols=' + encodeURIComponent(syms.join(',')));
       const rows = await r.json(); if (!r.ok) throw new Error(rows.error || 'scan failed');

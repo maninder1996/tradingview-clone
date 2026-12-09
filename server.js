@@ -418,12 +418,12 @@ async function scanZones(user) {
         try {
           const t0 = Math.min(z.pts[0].t, z.pts[1].t);
           const hist = await yahooHistory(ys, '1D', false);
-          for (const b of (hist.bars || []).slice(0, -1)) if (b.t >= t0 - 864e5) // today's still-forming candle is excluded, so a fresh high alone doesn't fire the alert
+          for (const b of (hist.bars || []).slice(0, -1)) if (b.t >= Math.floor(t0 / 864e5) * 864e5 + 864e5) // only completed days AFTER the day the line was drawn (the chart timeframe may be intraday)
              lv = kind === 'supply' ? Math.max(lv, Math.max(b.o, b.c)) : Math.min(lv, Math.min(b.o, b.c)); // candle body, not the wick
         } catch (e) { /* keep the line's own price */ }
         top = bot = lv;
       }
-      const hi = Math.max(q.price, q.high != null ? q.high : q.price), lo = Math.min(q.price, q.low != null ? q.low : q.price);
+      const px = q.price; // judge by where the price is NOW, never by today's whole high/low range (that range can include moves from before the line was drawn)
       // one record per zone per alert "round" (re-labelling / switching the alert off and on starts a new round)
       const key = z.id + ':' + (z.style.alertRound || 0) + ':' + z.pts.map((pt) => Math.round(pt.p * 100)).join(','); // new line, re-label or moving/re-measuring the line = fresh round
       const st = mem[key] && typeof mem[key] === 'object' ? mem[key] : (mem[key] = {});
@@ -431,24 +431,26 @@ async function scanZones(user) {
       const name = sym.replace(/^[A-Z]+:/, '');
       const tell = async (msg, flag) => { try { await sendTelegram(msg); st[flag] = true; dirty = true; out.sent.push(`${name} ${flag}`); return true; } catch (e) { out.error = String(e.message || e); return false; } };
       // vertical supply line: the line keeps its length, so its BOTTOM end rides up with the top.
-      // 1) once: price is within 10 points above the bottom   2) once: price touches the bottom → then stop for this line
+      // The line is "armed" once price has been seen ABOVE the bottom; then: heads-up once within 10 points above it, "hit" once when price is at/below it → stop.
       if (z.type !== 'rect' && kind === 'supply') {
         const len = Math.abs(z.pts[0].p - z.pts[1].p), lineBot = top - len;
         if (len > 0) {
-          if (lo <= lineBot && hi >= lineBot) {
-            if (await tell(`🔻 SUPPLY HIT: ${name}\nPrice ${q.price.toFixed(2)} reached the supply line bottom ${lineBot.toFixed(2)} (line top ${top.toFixed(2)})\nNo more messages for this line.`, 'hit')) st.done = true;
+          if (px > lineBot) { if (!st.armed) { st.armed = true; dirty = true; } }
+          else if (st.armed) {
+            if (await tell(`🔻 SUPPLY HIT: ${name}\nPrice ${px.toFixed(2)} reached the supply line bottom ${lineBot.toFixed(2)} (line top ${top.toFixed(2)})\nNo more messages for this line.`, 'hit')) st.done = true;
             continue;
           }
-          if (!st.near && q.price > lineBot && q.price - lineBot <= NEAR_POINTS) {
-            await tell(`⚠️ SUPPLY is coming: ${name}\nPrice ${q.price.toFixed(2)} is only ${(q.price - lineBot).toFixed(2)} above the supply line bottom ${lineBot.toFixed(2)}`, 'near');
+          if (!st.near && px > lineBot && px - lineBot <= NEAR_POINTS) {
+            await tell(`⚠️ SUPPLY is coming: ${name}\nPrice ${px.toFixed(2)} is only ${(px - lineBot).toFixed(2)} above the supply line bottom ${lineBot.toFixed(2)}`, 'near');
           }
         }
       }
-      const near = 0.01; // 1% = "approaching"
-      const hit = kind === 'supply' ? hi >= bot * (1 - near) && lo <= top : lo <= top * (1 + near) && hi >= bot;
-      if (!hit || st.top) continue; // the "price came up to the top" message is also sent only once per round
-      const inside = top > bot ? q.price >= bot && q.price <= top : Math.abs(q.price - top) / top < 0.003;
-      const msg = `${kind === 'supply' ? '🔴 SUPPLY' : '🟢 DEMAND'} zone ${inside ? 'reached' : 'coming'}: ${name}\nPrice ${q.price.toFixed(2)} · ${top > bot ? `zone ${bot.toFixed(2)} – ${top.toFixed(2)}` : `level ${top.toFixed(2)}`}`;
+      // price coming UP to a supply level/box (or DOWN to a demand one): within 1% below/above it, but not already beyond it
+      const near = 0.01;
+      const hit = kind === 'supply' ? px >= bot * (1 - near) && px <= top : px <= top * (1 + near) && px >= bot;
+      if (!hit || st.top) continue; // sent only once per round
+      const inside = top > bot ? px >= bot && px <= top : Math.abs(px - top) / top < 0.003;
+      const msg = `${kind === 'supply' ? '🔴 SUPPLY' : '🟢 DEMAND'} zone ${inside ? 'reached' : 'coming'}: ${name}\nPrice ${px.toFixed(2)} · ${top > bot ? `zone ${bot.toFixed(2)} – ${top.toFixed(2)}` : `level ${top.toFixed(2)}`}`;
       await tell(msg, 'top');
     }
   }

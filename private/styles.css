@@ -1067,3 +1067,21 @@ kbd {
 
 /* hide symbol title + OHLC box on the chart (Settings → Show Symbol & OHLC Info); indicator rows stay */
 .no-info .lg-main, .no-info .lg-ohlc { display: none; }
+
+/* ---- symbol insights: Performance tiles / Seasonals / Technicals gauge */
+.sd-insights { margin-top: 10px; }
+.sd-sec { font-weight: 700; font-size: 13px; margin: 14px 0 8px; color: var(--text); }
+.sd-sec small { color: var(--text-muted); font-weight: 500; }
+.sd-perf6 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.sd-pt { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 9px 4px; border-radius: 8px; background: var(--panel-2); font-size: 12px; }
+.sd-pt b { font-size: 13px; } .sd-pt span { color: var(--text-dim); font-size: 11px; }
+.sd-pt.up { background: var(--up-bg); } .sd-pt.up b { color: var(--up); }
+.sd-pt.dn { background: var(--down-bg); } .sd-pt.dn b { color: var(--down); }
+.sd-legend { display: flex; gap: 12px; justify-content: center; font-size: 11px; color: var(--text-dim); margin-top: 2px; }
+.sd-leg i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+.sd-gauge { display: flex; justify-content: center; margin: 4px 0 6px; }
+.sd-trow { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 12px; }
+.sd-trow span { color: var(--text-dim); } .sd-trow em { grid-column: 1 / -1; font-style: normal; color: var(--text-muted); font-size: 11px; }
+.sd-trow b.up { color: #60a5fa; } .sd-trow b.dn { color: var(--down); }
+/* details panel (price, performance, seasonals, technicals) scrolls inside the right panel instead of being cut off */
+.sym-details { flex: 0 0 auto; max-height: 64%; overflow-y: auto; }
