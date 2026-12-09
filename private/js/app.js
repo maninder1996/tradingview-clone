@@ -1497,7 +1497,6 @@ export class App {
   }
   openZonesPopup() {
     this.updateQuoteSubscriptions();
-    if (this._zoneDemo === undefined) this._zoneDemo = true; // demo rows on by default so the layout can be checked (hide with the button)
     const mine = h('div', {}, h('div', { class: 'empty-hint' }, 'Loading your supply lines…'));
     const auto = h('div', {});
     const bar = h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', margin: '4px 0 8px' } });
@@ -1505,16 +1504,7 @@ export class App {
     this.showModal('Supply / Demand — my lines', box, '640px');
     this.refreshLineLevels().finally(() => { if (box.isConnected) { mine.innerHTML = ''; this.renderZonesTab(mine); } });
     const more = h('button', { class: 'tb-btn', onclick: () => { more.remove(); auto.append(h('div', { class: 'empty-hint' }, 'Scanning your watchlist for pending supply…')); this.scanPendingSupply(auto); } }, '🔍 Also auto-scan my watchlist for other pending supply');
-    const demo = h('button', { class: 'tb-btn', onclick: () => { this._zoneDemo = !this._zoneDemo; demo.textContent = this._zoneDemo ? '🧪 Hide demo data' : '🧪 Show demo data'; mine.innerHTML = ''; this.renderZonesTab(mine); } }, this._zoneDemo ? '🧪 Hide demo data' : '🧪 Show demo data');
-    bar.append(demo, more);
-  }
-  // fake rows used only to preview the layout (web / mobile); never saved
-  demoZones() {
-    const mk = (sym, kind, bot, top, px) => ({ sym, kind, bot, top, demoPx: px, isLine: false, d: { style: { alert: kind === 'supply' } } });
-    return [
-      mk('NSE:RELIANCE', 'supply', 1593, 1612, 1350), mk('NSE:INFY', 'supply', 1271, 1279, 1253), mk('NSE:TCS', 'supply', 3333, 3350, 2980),
-      mk('NSE:SBIN', 'supply', 1228, 1235, 1231), mk('NSE:HDFCBANK', 'demand', 930, 945, 972), mk('NSE:ITC', 'supply', 320, 334, 351),
-    ];
+    bar.append(more);
   }
   // current trailing level + last price of every labelled line (works for stocks whose chart is not open)
   async refreshLineLevels() {
@@ -1564,8 +1554,8 @@ export class App {
       } }, 'Test Telegram')
     );
     const body = h('div', { class: 'rp-body' });
-    const rows = [...this.allZones(), ...(this._zoneDemo ? this.demoZones() : [])].map((z) => {
-      const px = z.demoPx ?? quotes.get(z.sym)?.price ?? this._px?.[z.sym];
+    const rows = this.allZones().map((z) => {
+      const px = quotes.get(z.sym)?.price ?? this._px?.[z.sym];
       let state = 'nodata', dist = Infinity;
       if (px != null) {
         const farSide = z.kind === 'supply' ? z.bot : z.top; // supply waits above price, demand waits below
@@ -1590,7 +1580,7 @@ export class App {
             h('span', { class: 'al-cond' }, `${r.kind === 'supply' ? 'SUPPLY' : 'DEMAND'} ${fmtPrice(r.bot)} – ${fmtPrice(r.top)}`),
             h('span', { class: 'al-status ' + (r.d.style.alert ? 'live' : 'done') }, r.d.style.alert ? 'Telegram ON' : 'Telegram off')
           ),
-          h('div', { class: 'al-note' }, (r.demoPx != null ? 'DEMO · ' : '') + (r.px == null ? 'No live price yet' : `Price ${fmtPrice(r.px)}`) + (st === 'pending' ? ` · ${r.dist.toFixed(1)}% away` : st === 'broken' ? ` · ${r.dist.toFixed(1)}% beyond` : '') + (r.lineBot != null ? ` · Telegram when price falls to line bottom ${fmtPrice(r.lineBot)}` : ''))
+          h('div', { class: 'al-note' }, (r.px == null ? 'No live price yet' : `Price ${fmtPrice(r.px)}`) + (st === 'pending' ? ` · ${r.dist.toFixed(1)}% away` : st === 'broken' ? ` · ${r.dist.toFixed(1)}% beyond` : '') + (r.lineBot != null ? ` · Telegram when price falls to line bottom ${fmtPrice(r.lineBot)}` : ''))
         ));
       }
     }
