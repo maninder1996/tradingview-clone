@@ -1142,7 +1142,7 @@ export class Chart extends Emitter {
       // grab a handle straight away (no need to select the drawing first)
       const hai = !d.locked && !this.app.state.drawingsLocked ? this.hitAnchor(d, x, y) : -1;
       if (hai >= 0) { this.drag = { type: 'anchor', d, i: hai, before: this.app.snapshot(this.state.symbol) }; this.requestRender(); return; }
-      if (!d.locked && !this.app.state.drawingsLocked) this.drag = { type: 'move', d, start: this.ptAtRaw(x, y), orig: JSON.parse(JSON.stringify(d.pts)), before: this.app.snapshot(this.state.symbol), moved: false };
+      if (!d.locked && !this.app.state.drawingsLocked) this.drag = { type: 'move', d, start: this.ptAtRaw(x, y), y0: y, orig: JSON.parse(JSON.stringify(d.pts)), before: this.app.snapshot(this.state.symbol), moved: false };
       this.requestRender(); return;
     }
     if (this.selected) { this.selected = null; this.app.onSelectDrawing(this, null); }
@@ -1216,8 +1216,10 @@ export class Chart extends Emitter {
         this.state.paneRatios[dr.a.key] = (a / (a + b)) * tot; this.state.paneRatios[dr.b.key] = (b / (a + b)) * tot; void unit;
         dr.y0 = y; dr.a = { ...dr.a, h: a }; dr.b = { ...dr.b, h: b };
       } else if (dr.type === 'move') {
-        const cur = this.ptAtRaw(x, y); const di = Math.round(cur.i - dr.start.i); const dp = cur.p - dr.start.p;
-        dr.d.pts = dr.orig.map((p) => ({ t: this.idxToTime(Math.round(this.timeToIdx(p.t)) + di), p: p.p + dp }));
+        // shift in pixel space (not price space) so the drawing keeps exactly the same on-screen height
+        // on log scales / when the price axis rescales; a constant price delta would squash it.
+        const cur = this.ptAtRaw(x, y); const di = Math.round(cur.i - dr.start.i); const dy = y - dr.y0; const main = this.panes[0];
+        dr.d.pts = dr.orig.map((p) => ({ t: this.idxToTime(Math.round(this.timeToIdx(p.t)) + di), p: this.y2p(main, this.p2y(main, p.p) + dy) }));
         dr.moved = true;
       } else if (dr.type === 'anchor') {
         const tool = TOOLS[dr.d.type]; const pt = this.ptAt(x, y);
