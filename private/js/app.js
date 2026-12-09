@@ -3,7 +3,7 @@ import { $, $$, h, clamp, uid, debounce, fmtPrice, fmtPct, fmtVol, fmtINRShort, 
 import { SYMBOLS, CATEGORIES, NIFTY50, getSymbol, fromYahoo, searchLocal, shortName, DEFAULT_WATCHLIST } from './symbols.js';
 import { quotes, searchRemote } from './data.js';
 import { INDICATORS, CATEGORY_ORDER, createIndicator, indicatorLabel, sessionDefs, inSession } from './indicators.js';
-import { TOOLS, TOOL_GROUPS, toolName } from './drawings.js';
+import { TOOLS, TOOL_GROUPS, toolName, ZONE_LINES } from './drawings.js';
 import { Chart, CHART_TYPES } from './chart.js';
 import { ICON } from './icons.js';
 import { Journal, renderJournalDock, askBeforeTrade } from './journal.js';
@@ -1482,9 +1482,12 @@ export class App {
     const out = [];
     for (const [sym, list] of Object.entries(this.drawingsMap || {})) {
       for (const d of list || []) {
-        if (d.type !== 'rect' || !d.pts || d.pts.length < 2) continue;
+        const isLine = ZONE_LINES.includes(d.type);
+        if ((d.type !== 'rect' && !isLine) || !d.pts || d.pts.length < 2) continue;
         const kind = this.zoneKind(d.style?.text); if (!kind) continue;
-        out.push({ sym, d, kind, top: Math.max(d.pts[0].p, d.pts[1].p), bot: Math.min(d.pts[0].p, d.pts[1].p) });
+        let top = Math.max(d.pts[0].p, d.pts[1].p), bot = Math.min(d.pts[0].p, d.pts[1].p);
+        if (isLine) { const lv = kind === 'supply' ? top : bot; top = bot = lv; } // a labelled line = one price level (supply: top end, demand: bottom end)
+        out.push({ sym, d, kind, top, bot, isLine });
       }
     }
     return out;
@@ -2225,15 +2228,16 @@ export class App {
     const done = () => { chart.requestRender(); this.saveSoon(); this.closePop(); if (this.state.rightTab === 'zones') this.renderRightPanel(); this.updateQuoteSubscriptions(); };
     const set = (t) => {
       d.style.text = t;
-      if (d.type === 'rect' && this.zoneKind(t)) { d.style.extend = true; d.style.alert = true; } // supply/demand boxes follow the candles + alert by default
+      if ((d.type === 'rect' || ZONE_LINES.includes(d.type)) && this.zoneKind(t)) { d.style.extend = true; d.style.alert = true; } // supply/demand boxes follow the candles + alert by default
       done();
     };
-    const isZone = d.type === 'rect' && this.zoneKind(d.style.text);
+    const canZone = d.type === 'rect' || ZONE_LINES.includes(d.type);
+    const isZone = canZone && this.zoneKind(d.style.text);
     this.showPop(h('div', { class: 'pop-menu', style: { left: e.clientX + 'px', top: e.clientY + 'px' } },
       ...['DEMAND', 'SUPPLY', 'ORDER BLOCK', 'FRESH DEMAND', 'FRESH SUPPLY'].map((t) => h('div', { class: 'pop-item', onclick: () => set(t) }, t)),
       h('div', { class: 'pop-item', onclick: () => { this.closePop(); const t = window.prompt('Label text', d.style.text || ''); if (t != null) set(t.trim()); } }, 'Custom text…'),
-      d.type === 'rect' ? h('div', { class: 'pop-sep' }) : null,
-      d.type === 'rect' ? h('div', { class: 'pop-item', onclick: () => { d.style.extend = !d.style.extend; done(); } }, d.style.extend ? '✔ Follows candles (extend right)' : 'Follow candles (extend right)') : null,
+      canZone ? h('div', { class: 'pop-sep' }) : null,
+      canZone ? h('div', { class: 'pop-item', onclick: () => { d.style.extend = !d.style.extend; done(); } }, d.style.extend ? '✔ Follows candles (extend right)' : 'Follow candles (extend right)') : null,
       isZone ? h('div', { class: 'pop-item', onclick: () => { d.style.alert = !d.style.alert; done(); } }, d.style.alert ? '✔ Telegram alert when price comes' : 'Telegram alert when price comes') : null,
       d.style.text ? h('div', { class: 'pop-item danger', onclick: () => set('') }, 'Remove label') : null));
   }

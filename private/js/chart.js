@@ -1,7 +1,7 @@
 // Canvas chart engine: multi-pane price/indicator rendering, scales, crosshair, drawings & interaction.
 import { h, Emitter, clamp, uid, niceStep, fmtPrice, fmtPlain, fmtVol, fmtTime, fmtDuration, ivInfo, isIntraday, tparts, tzOffset, MONTHS, precisionFor, store } from './utils.js';
 import { INDICATORS, createIndicator, indicatorLabel, sessionDefs, inSession } from './indicators.js';
-import { TOOLS, TOOL_GROUPS, toolName, DEFAULT_STYLE, TOOL_DEFAULTS, label as drawLabel, alpha, roundRect } from './drawings.js';
+import { TOOLS, TOOL_GROUPS, toolName, DEFAULT_STYLE, TOOL_DEFAULTS, label as drawLabel, alpha, roundRect, zoneLevel } from './drawings.js';
 import { getBars, subscribe, loadMore, quotes } from './data.js';
 import { getSymbol, shortName } from './symbols.js';
 import { ICON } from './icons.js';
@@ -827,7 +827,7 @@ export class Chart extends Emitter {
       if (d.hidden) continue;
       const tool = TOOLS[d.type]; if (!tool) continue;
       ctx.save();
-      try { tool.draw(ctx, X, d); } catch (e) { console.error(e); }
+      try { tool.draw(ctx, X, d); zoneLevel(ctx, X, d); } catch (e) { console.error(e); }
       ctx.restore();
       const sel = d === this.selected || d === (this.creating && this.creating.d) || d === this.hoverDrawing;
       if (sel) {

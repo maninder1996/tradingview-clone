@@ -98,6 +98,19 @@ function textBox(ctx, X, d, p) {
   return label(ctx, d.style.text || 'Text', p.x, p.y, { font: `${d.style.bold ? 'bold ' : ''}${fs}px Inter, system-ui, sans-serif`, color: d.style.color, bg: d.style.bg || null, align: 'left', base: 'bottom', pad: 4 });
 }
 
+// Supply / demand marker on a line drawing: a line labelled SUPPLY marks its TOP price as the supply level, DEMAND marks its BOTTOM.
+// With "follow candles" on, that price runs as a horizontal level to the right edge — so it keeps going day by day with the candles.
+export const ZONE_LINES = ['trend', 'ray', 'extended', 'infoline', 'arrowline'];
+export function zoneLevel(ctx, X, d) {
+  if (!d.style.extend || !ZONE_LINES.includes(d.type) || !d.pts || d.pts.length < 2) return;
+  const t = d.style.text || ''; const demand = /demand|buy/i.test(t) && !/supply|sell/i.test(t);
+  const pt = d.pts[0].p >= d.pts[1].p ? (demand ? d.pts[1] : d.pts[0]) : (demand ? d.pts[0] : d.pts[1]);
+  const a = X.px(pt); ctx.save(); stroke(ctx, d, Math.max(1.5, d.style.width || 1));
+  ctx.setLineDash([8, 5]); line(ctx, a, { x: Math.max(X.W, a.x), y: a.y });
+  if (t) label(ctx, `${t} ${X.fmt(pt.p)}`, X.W - 6, a.y - 2, { color: d.style.color, bg: 'rgba(9, 12, 26, 0.78)', align: 'right', base: 'bottom', font: '700 10px Inter, system-ui, sans-serif' });
+  ctx.restore();
+}
+
 // ------------------------------------------------------------------------------------- tools
 export const TOOLS = {
   trend: {

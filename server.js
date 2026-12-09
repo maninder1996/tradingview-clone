@@ -363,21 +363,23 @@ async function scanZones(user) {
   const today = istDay(); let dirty = false;
   for (const [sym, list] of Object.entries(drawings || {})) {
     const ys = yahooSymbolOf(sym); if (!ys || !Array.isArray(list)) continue;
-    const zones = list.filter((d) => d.type === 'rect' && d.style && d.style.alert && zoneKind(d.style.text) && d.pts && d.pts.length >= 2);
+    const LINES = ['trend', 'ray', 'extended', 'infoline', 'arrowline'];
+    const zones = list.filter((d) => (d.type === 'rect' || LINES.includes(d.type)) && d.style && d.style.alert && zoneKind(d.style.text) && d.pts && d.pts.length >= 2);
     if (!zones.length) continue;
     let q; try { q = await quote(ys); } catch (e) { continue; }
     if (!q || q.price == null) continue;
     for (const z of zones) {
       out.checked++;
       const kind = zoneKind(z.style.text);
-      const top = Math.max(z.pts[0].p, z.pts[1].p), bot = Math.min(z.pts[0].p, z.pts[1].p);
+      let top = Math.max(z.pts[0].p, z.pts[1].p), bot = Math.min(z.pts[0].p, z.pts[1].p);
+      if (z.type !== 'rect') { const lv = kind === 'supply' ? top : bot; top = bot = lv; } // labelled line: supply = top end, demand = bottom end
       const hi = Math.max(q.price, q.high != null ? q.high : q.price), lo = Math.min(q.price, q.low != null ? q.low : q.price);
       const near = 0.01; // 1% = "approaching"
       const hit = kind === 'supply' ? hi >= bot * (1 - near) && lo <= top : lo <= top * (1 + near) && hi >= bot;
       if (!hit || mem[z.id] === today) continue;
-      const inside = q.price >= bot && q.price <= top;
+      const inside = top > bot ? q.price >= bot && q.price <= top : Math.abs(q.price - top) / top < 0.003;
       const name = sym.replace(/^[A-Z]+:/, '');
-      const msg = `${kind === 'supply' ? '🔴 SUPPLY' : '🟢 DEMAND'} zone ${inside ? 'reached' : 'coming'}: ${name}\nPrice ${q.price.toFixed(2)} · zone ${bot.toFixed(2)} – ${top.toFixed(2)}`;
+      const msg = `${kind === 'supply' ? '🔴 SUPPLY' : '🟢 DEMAND'} zone ${inside ? 'reached' : 'coming'}: ${name}\nPrice ${q.price.toFixed(2)} · ${top > bot ? `zone ${bot.toFixed(2)} – ${top.toFixed(2)}` : `level ${top.toFixed(2)}`}`;
       try { await sendTelegram(msg); mem[z.id] = today; dirty = true; out.sent.push(`${name} ${kind}`); } catch (e) { out.error = String(e.message || e); }
     }
   }
