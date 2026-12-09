@@ -390,7 +390,7 @@ function yahooSymbolOf(sym) {
   const m = /^(NSE|BSE):([A-Z0-9&_-]+)$/.exec(sym);
   return m ? m[2] + (m[1] === 'NSE' ? '.NS' : '.BO') : null; // other markets: not scanned server-side
 }
-const NEAR_POINTS = 10; // heads-up when price is this many price points above the line bottom
+const NEAR_POINTS = 2; // heads-up when price is this many price points above the line bottom
 const zoneKind = (text) => (/supply|sell/i.test(text || '') ? 'supply' : /demand|buy/i.test(text || '') ? 'demand' : null);
 const istDay = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
 
@@ -431,7 +431,7 @@ async function scanZones(user) {
       const name = sym.replace(/^[A-Z]+:/, '');
       const tell = async (msg, flag) => { try { await sendTelegram(msg); st[flag] = true; dirty = true; out.sent.push(`${name} ${flag}`); return true; } catch (e) { out.error = String(e.message || e); return false; } };
       // vertical supply line: the line keeps its length, so its BOTTOM end rides up with the top.
-      // The line is "armed" once price has been seen ABOVE the bottom; then: heads-up once within 10 points above it, "hit" once when price is at/below it → stop.
+      // The line is "armed" once price has been seen ABOVE the bottom; then: heads-up once within 2 points above it, "hit" once when price is at/below it → stop.
       if (z.type !== 'rect' && kind === 'supply') {
         const len = Math.abs(z.pts[0].p - z.pts[1].p), lineBot = top - len;
         if (len > 0) {
