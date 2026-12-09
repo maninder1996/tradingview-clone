@@ -390,6 +390,7 @@ function yahooSymbolOf(sym) {
   const m = /^(NSE|BSE):([A-Z0-9&_-]+)$/.exec(sym);
   return m ? m[2] + (m[1] === 'NSE' ? '.NS' : '.BO') : null; // other markets: not scanned server-side
 }
+const NEAR_POINTS = 10; // heads-up when price is this many price points above the line bottom
 const zoneKind = (text) => (/supply|sell/i.test(text || '') ? 'supply' : /demand|buy/i.test(text || '') ? 'demand' : null);
 const istDay = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
 
@@ -423,13 +424,32 @@ async function scanZones(user) {
         top = bot = lv;
       }
       const hi = Math.max(q.price, q.high != null ? q.high : q.price), lo = Math.min(q.price, q.low != null ? q.low : q.price);
+      // one record per zone per alert "round" (re-labelling / switching the alert off and on starts a new round)
+      const key = z.id + ':' + (z.style.alertRound || 0);
+      const st = mem[key] && typeof mem[key] === 'object' ? mem[key] : (mem[key] = {});
+      if (st.done) continue; // supply already hit its line bottom → no more messages for this line
+      const name = sym.replace(/^[A-Z]+:/, '');
+      const tell = async (msg, flag) => { try { await sendTelegram(msg); st[flag] = true; dirty = true; out.sent.push(`${name} ${flag}`); return true; } catch (e) { out.error = String(e.message || e); return false; } };
+      // vertical supply line: the line keeps its length, so its BOTTOM end rides up with the top.
+      // 1) once: price is within 10 points above the bottom   2) once: price touches the bottom → then stop for this line
+      if (z.type !== 'rect' && kind === 'supply') {
+        const len = Math.abs(z.pts[0].p - z.pts[1].p), lineBot = top - len;
+        if (len > 0) {
+          if (lo <= lineBot && hi >= lineBot) {
+            if (await tell(`🔻 SUPPLY HIT: ${name}\nPrice ${q.price.toFixed(2)} reached the supply line bottom ${lineBot.toFixed(2)} (line top ${top.toFixed(2)})\nNo more messages for this line.`, 'hit')) st.done = true;
+            continue;
+          }
+          if (!st.near && q.price > lineBot && q.price - lineBot <= NEAR_POINTS) {
+            await tell(`⚠️ SUPPLY is coming: ${name}\nPrice ${q.price.toFixed(2)} is only ${(q.price - lineBot).toFixed(2)} above the supply line bottom ${lineBot.toFixed(2)}`, 'near');
+          }
+        }
+      }
       const near = 0.01; // 1% = "approaching"
       const hit = kind === 'supply' ? hi >= bot * (1 - near) && lo <= top : lo <= top * (1 + near) && hi >= bot;
-      if (!hit || mem[z.id] === today) continue;
+      if (!hit || st.top) continue; // the "price came up to the top" message is also sent only once per round
       const inside = top > bot ? q.price >= bot && q.price <= top : Math.abs(q.price - top) / top < 0.003;
-      const name = sym.replace(/^[A-Z]+:/, '');
       const msg = `${kind === 'supply' ? '🔴 SUPPLY' : '🟢 DEMAND'} zone ${inside ? 'reached' : 'coming'}: ${name}\nPrice ${q.price.toFixed(2)} · ${top > bot ? `zone ${bot.toFixed(2)} – ${top.toFixed(2)}` : `level ${top.toFixed(2)}`}`;
-      try { await sendTelegram(msg); mem[z.id] = today; dirty = true; out.sent.push(`${name} ${kind}`); } catch (e) { out.error = String(e.message || e); }
+      await tell(msg, 'top');
     }
   }
   if (dirty) await statePut(memKey, mem);

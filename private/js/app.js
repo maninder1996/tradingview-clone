@@ -1490,7 +1490,7 @@ export class App {
         const kind = this.zoneKind(d.style?.text); if (!kind) continue;
         let top = Math.max(d.pts[0].p, d.pts[1].p), bot = Math.min(d.pts[0].p, d.pts[1].p);
         if (isLine) { let lv = kind === 'supply' ? top : bot; if (d.style.lvl != null) lv = kind === 'supply' ? Math.max(lv, d.style.lvl) : Math.min(lv, d.style.lvl); top = bot = lv; } // a labelled line = one price level (supply: top end, demand: bottom end)
-        out.push({ sym, d, kind, top, bot, isLine });
+        out.push({ sym, d, kind, top, bot, isLine, lineBot: isLine ? top - Math.abs(d.pts[0].p - d.pts[1].p) : null });
       }
     }
     return out;
@@ -1590,7 +1590,7 @@ export class App {
             h('span', { class: 'al-cond' }, `${r.kind === 'supply' ? 'SUPPLY' : 'DEMAND'} ${fmtPrice(r.bot)} – ${fmtPrice(r.top)}`),
             h('span', { class: 'al-status ' + (r.d.style.alert ? 'live' : 'done') }, r.d.style.alert ? 'Telegram ON' : 'Telegram off')
           ),
-          h('div', { class: 'al-note' }, (r.demoPx != null ? 'DEMO · ' : '') + (r.px == null ? 'No live price yet' : `Price ${fmtPrice(r.px)}`) + (st === 'pending' ? ` · ${r.dist.toFixed(1)}% away` : st === 'broken' ? ` · ${r.dist.toFixed(1)}% beyond` : ''))
+          h('div', { class: 'al-note' }, (r.demoPx != null ? 'DEMO · ' : '') + (r.px == null ? 'No live price yet' : `Price ${fmtPrice(r.px)}`) + (st === 'pending' ? ` · ${r.dist.toFixed(1)}% away` : st === 'broken' ? ` · ${r.dist.toFixed(1)}% beyond` : '') + (r.lineBot != null ? ` · Telegram when price falls to line bottom ${fmtPrice(r.lineBot)}` : ''))
         ));
       }
     }
@@ -2290,7 +2290,7 @@ export class App {
     const done = () => { chart.requestRender(); this.saveSoon(); this.closePop(); if (this.state.rightTab === 'zones') this.renderRightPanel(); this.updateQuoteSubscriptions(); };
     const set = (t) => {
       d.style.text = t;
-      if ((d.type === 'rect' || ZONE_LINES.includes(d.type)) && this.zoneKind(t)) { d.style.extend = true; d.style.alert = true; } // supply/demand boxes follow the candles + alert by default
+      if ((d.type === 'rect' || ZONE_LINES.includes(d.type)) && this.zoneKind(t)) { d.style.extend = true; d.style.alert = true; d.style.alertRound = (d.style.alertRound || 0) + 1; } // supply/demand boxes follow the candles + alert by default
       done();
     };
     const canZone = d.type === 'rect' || ZONE_LINES.includes(d.type);
@@ -2300,7 +2300,7 @@ export class App {
       h('div', { class: 'pop-item', onclick: () => { this.closePop(); const t = window.prompt('Label text', d.style.text || ''); if (t != null) set(t.trim()); } }, 'Custom text…'),
       canZone ? h('div', { class: 'pop-sep' }) : null,
       canZone ? h('div', { class: 'pop-item', onclick: () => { d.style.extend = !d.style.extend; done(); } }, d.style.extend ? '✔ Follows candles (extend right)' : 'Follow candles (extend right)') : null,
-      isZone ? h('div', { class: 'pop-item', onclick: () => { d.style.alert = !d.style.alert; done(); } }, d.style.alert ? '✔ Telegram alert when price comes' : 'Telegram alert when price comes') : null,
+      isZone ? h('div', { class: 'pop-item', onclick: () => { d.style.alert = !d.style.alert; if (d.style.alert) d.style.alertRound = (d.style.alertRound || 0) + 1; done(); } }, d.style.alert ? '✔ Telegram alert when price comes' : 'Telegram alert when price comes') : null,
       d.style.text ? h('div', { class: 'pop-item danger', onclick: () => set('') }, 'Remove label') : null));
   }
 

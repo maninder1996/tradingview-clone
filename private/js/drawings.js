@@ -117,8 +117,8 @@ export function zoneLevel(ctx, X, d, info = zoneInfo(X, d)) {
   const { pt, base, other, moved, text } = info; const a = X.px(pt);
   ctx.save(); stroke(ctx, d, Math.max(1.5, d.style.width || 1));
   if (moved) { // the line itself rides up to the latest top, keeping its original pixel length
-    const len = Math.abs(X.px(base).y - X.px(other).y), dir = other.p < base.p ? 1 : -1;
-    ctx.setLineDash([]); line(ctx, a, { x: a.x, y: a.y + dir * len });
+    const far = pt.p - (base.p - other.p); // keeps the line's original price length, so its bottom end rides up with the top
+    ctx.setLineDash([]); line(ctx, a, { x: a.x, y: X.px({ t: pt.t, p: far }).y });
   }
   ctx.setLineDash([8, 5]); line(ctx, a, { x: Math.max(X.W, a.x), y: a.y });
   if (text) label(ctx, `${text} ${X.fmt(pt.p)}`, X.W - 6, a.y - 2, { color: d.style.color, bg: 'rgba(9, 12, 26, 0.78)', align: 'right', base: 'bottom', font: '700 10px Inter, system-ui, sans-serif' });
