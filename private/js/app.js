@@ -2745,4 +2745,20 @@ export class App {
 window.addEventListener('DOMContentLoaded', async () => {
   await Promise.race([cloud.pull(), new Promise((r) => setTimeout(r, 4000))]); // load drawings saved from other devices
   window.chartVista = new App();
+  // Another open copy of the app must not save its old state over newer changes (e.g. LOG turned back on after refresh).
+  // Same browser: another tab saved → this tab is stale; reload it (now if visible, else when you come back to it).
+  // Other device: when you come back to this tab, pull the cloud and reload if it has newer data.
+  const reloadNow = () => { sessionStorage.setItem('cv.staleReload', String(Date.now())); location.reload(); };
+  window.addEventListener('storage', (e) => {
+    if (e.key !== 'chartvista.v1._rev' || window.__cvStale) return;
+    window.__cvStale = true;
+    // visible right now (e.g. two windows side by side): reload at once, but never twice within 15 s (no reload ping-pong)
+    if (!document.hidden && Date.now() - Number(sessionStorage.getItem('cv.staleReload') || 0) > 15e3) reloadNow();
+    else if (!document.hidden) window.chartVista?.toast?.('Changed in another tab — press F5 to load it', 'warn');
+  });
+  document.addEventListener('visibilitychange', async () => {
+    if (document.hidden) return;
+    if (window.__cvStale) return reloadNow();
+    if (await cloud.pull()) reloadNow();
+  });
 });

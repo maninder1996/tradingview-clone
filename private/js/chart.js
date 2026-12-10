@@ -26,20 +26,10 @@ function heikin(bars) {
   return out;
 }
 
-/** TradingView-style “no gaps”: each open = previous close so overnight gaps disappear */
+/** Same as the TradingView script "No gaps candles" (echepata): open = previous close; high, low and close stay the
+ *  real ones (the wick is NOT stretched over the gap, so the body may stick out past the wick). */
 function noGap(bars) {
-  const out = [];
-  for (let i = 0; i < bars.length; i++) {
-    const b = bars[i];
-    let o = b.o, h = b.h, l = b.l, c = b.c;
-    if (i > 0) {
-      o = out[i - 1].c;
-      h = Math.max(h, o, c);
-      l = Math.min(l, o, c);
-    }
-    out.push({ t: b.t, o, h, l, c, v: b.v });
-  }
-  return out;
+  return bars.map((b, i) => (i > 0 ? { ...b, o: bars[i - 1].c } : b));
 }
 
 export class Chart extends Emitter {
@@ -400,7 +390,7 @@ export class Chart extends Emitter {
       const inc = (v) => { if (v != null && isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } };
       if (pane.key === 'main') {
         const lineType = ['line', 'area', 'baseline', 'step', 'linemarkers'].includes(this.state.type);
-        for (let i = Math.max(0, from); i <= Math.min(n - 1, to); i++) { if (lineType) inc(data[i].c); else { inc(data[i].l); inc(data[i].h); } }
+        for (let i = Math.max(0, from); i <= Math.min(n - 1, to); i++) { if (lineType) inc(data[i].c); else { inc(data[i].l); inc(data[i].h); if (this.state.type === 'nogap') inc(data[i].o); } } // NoGap bodies can reach past the wick
       }
       for (const ind of pane.inds) {
         const def = INDICATORS[ind.type]; if (ind.visible === false || def.scale === false) continue;

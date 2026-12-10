@@ -160,7 +160,14 @@ export function nseStatus(now = Date.now()) {
 const KEY = 'chartvista.v1.';
 export const store = {
   get(k, d) { try { const v = localStorage.getItem(KEY + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem(KEY + k, JSON.stringify(v)); localStorage.setItem(KEY + '_rev', String(Date.now())); cloud.push(); } catch (e) { /* quota */ } },
+  set(k, v) {
+    if (window.__cvStale) return; // another tab has newer data: never overwrite it
+    try {
+      const s = JSON.stringify(v);
+      if (localStorage.getItem(KEY + k) === s) return; // nothing changed: don't bump the revision (keeps other tabs calm)
+      localStorage.setItem(KEY + k, s); localStorage.setItem(KEY + '_rev', String(Date.now())); cloud.push();
+    } catch (e) { /* quota */ }
+  },
   del(k) { localStorage.removeItem(KEY + k); },
 };
 
