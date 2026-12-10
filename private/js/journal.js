@@ -162,6 +162,8 @@ export function evaluate(setup, trades) {
     add(false, `No ${setup.side === 'long' ? 'demand' : 'supply'} zone (rectangle) found near this entry — draw your zone first.`);
     return { verdict: 'SKIP', score: 15, reasons, stage: 'rules', n: 0, neighbors: [] };
   }
+  if (setup.noHistory) add(false, 'Chart candles do not reach back to this entry, so the candle checks (trend, rushing, other boxes) were skipped. Press "Show all zones" or scroll back to load older candles, then Evaluate again.');
+  else if (setup.shortHistory) add(null, 'Fewer than 400 candles before this entry are loaded, so the bigger-picture trend check was skipped.');
   add(true, `${setup.zone.kind === 'demand' ? 'Demand' : 'Supply'} zone found (${fmtPrice(setup.zone.bot)} – ${fmtPrice(setup.zone.top)}), box starts ${fmtDateShort(setup.zone.t0)}.`);
   if (setup.sl == null || setup.tp == null) { score -= 15; add(false, 'Set both Stop Loss and Take Profit so risk:reward can be judged.'); }
   if (f.rr != null) {
@@ -311,7 +313,7 @@ export class Journal extends Emitter {
       top: Math.max(d.pts[0].p, d.pts[1].p), bot: Math.min(d.pts[0].p, d.pts[1].p), t0: Math.min(d.pts[0].t, d.pts[1].t), t1: Math.max(d.pts[0].t, d.pts[1].t) }));
     const others = zone ? boxes.filter((b) => !(b.top === zone.top && b.bot === zone.bot && b.t0 === zone.t0)) : boxes;
     const full = { ...setup, zone, others, style: this.cfg.zoneStyle || 'range' };
-    return { ...full, f: computeFeatures(bars, i, full), bars, i };
+    return { ...full, f: computeFeatures(bars, i, full), bars, i, noHistory: bars[0].t > setup.t, shortHistory: i < 400 };
   }
   check(chart, setup) { const a = this.analyse(chart, setup); return { setup: a, ev: evaluate(a, this.trades) }; }
 
@@ -356,17 +358,19 @@ export class Journal extends Emitter {
     return { symbol: chart.state.symbol, tf: chart.state.interval, side: d.type, t: e.t, entry: e.p, tp: tp.p, sl: sl.p };
   }
   positionDrawings(chart) { return (chart.drawings || []).filter((d) => (d.type === 'long' || d.type === 'short') && d.pts && d.pts.length >= 3); }
-  importFromChart(chart) {
-    let added = 0, open = 0;
-    for (const d of this.positionDrawings(chart)) {
-      if (this.trades.some((t) => t.drawingId === d.id)) continue;
+  async importFromChart(chart) {
+    let added = 0, open = 0, skipped = 0;
+    const todo = this.positionDrawings(chart).filter((d) => !this.trades.some((t) => t.drawingId === d.id));
+    if (todo.length) await chart.ensureHistory(Math.min(...todo.map((d) => d.pts[0].t)));
+    for (const d of todo) {
+      if (!chart.bars.length || chart.bars[0].t > d.pts[0].t) { skipped++; continue; } // no candles at that entry: would store wrong data
       const t = this.makeTrade(chart, this.setupFromDrawing(chart, d), { src: 'drawn', drawingId: d.id });
       if (!t.exit) open++;
       this.trades.push(t); added++;
     }
     this.resolveOpen(chart);
     if (added) this.save();
-    return { added, open };
+    return { added, open, skipped };
   }
   resolveOpen(chart) { // settle unresolved drawn trades once their candles have played out
     let changed = false;
@@ -440,17 +444,23 @@ export function renderJournalDock(app) {
   const pos = c ? J.positionDrawings(c) : [];
   app._jrN = pos.length; // lets the app refresh this panel when drawings/chart change
   left.append(
-    h('button', { class: 'btn-buy jr-btn', onclick: () => {
-      const ch = app.active; if (!ch) return; const r = J.importFromChart(ch);
-      app.toast(r.added ? `Imported ${r.added} trade(s) from chart drawings (${r.open} still open)` : 'No new Long/Short position drawings on this chart', r.added ? 'success' : 'warn'); rerender();
+    h('button', { class: 'btn-buy jr-btn', onclick: async () => {
+      const ch = app.active; if (!ch) return;
+      app.toast('Loading candles around your trades…');
+      const r = await J.importFromChart(ch);
+      const skip = r.skipped ? ` — ${r.skipped} skipped: no candles reach back to that entry` : '';
+      app.toast(r.added ? `Imported ${r.added} trade(s) (${r.open} still open)${skip}` : (r.skipped ? `Nothing imported${skip}` : 'No new Long/Short position drawings on this chart'), r.added ? 'success' : 'warn'); rerender();
     } }, `Import ${pos.length} Long/Short drawing(s) on this chart`),
-    h('button', { class: 'bb-btn jr-btn', onclick: () => {
+    h('button', { class: 'bb-btn jr-btn', onclick: async () => {
       out.innerHTML = '';
       const ch = app.active, ps = ch ? J.positionDrawings(ch) : []; // read fresh: the panel may have been drawn before the chart/drawing existed
       if (!ch || !ps.length) { out.append(h('div', { class: 'empty-hint' }, 'Draw a Long/Short position tool (entry, TP, SL) plus your zone rectangle, then press this.')); return; }
       const d = (ch.selected && ps.includes(ch.selected)) ? ch.selected : ps[ps.length - 1];
-      const s = J.setupFromDrawing(ch, d); const { setup: a, ev } = J.check(ch, s);
-      out.append(verdictCard(ev, a));
+      const s = J.setupFromDrawing(ch, d);
+      out.append(h('div', { class: 'jr-sub' }, 'Loading candles before the entry…'));
+      await ch.ensureHistory(s.t);
+      const { setup: a, ev } = J.check(ch, s);
+      out.innerHTML = ''; out.append(verdictCard(ev, a));
     } }, 'Evaluate selected / latest Long-Short drawing'),
     out,
     h('button', { class: 'bb-btn jr-btn', onclick: () => {

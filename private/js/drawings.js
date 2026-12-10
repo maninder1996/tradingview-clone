@@ -126,7 +126,9 @@ export function zoneLevel(ctx, X, d, info = zoneInfo(X, d)) {
   ctx.save(); stroke(ctx, d, Math.max(1.5, d.style.width || 1));
   if (moved) { // the line itself rides up to the latest top, keeping its original pixel length
     const far = pt.p - (base.p - other.p); // keeps the line's original price length, so its bottom end rides up with the top
-    ctx.setLineDash([]); line(ctx, a, { x: a.x, y: X.px({ t: pt.t, p: far }).y });
+    const fy = X.px({ t: pt.t, p: far }).y; ctx.setLineDash([]); line(ctx, a, { x: a.x, y: fy });
+    const hgt = Math.abs(base.p - other.p);
+    label(ctx, `${X.fmt(hgt)} (${(hgt / Math.min(base.p, other.p) * 100).toFixed(2)}%)`, a.x + 8, (a.y + fy) / 2, { bg: alpha(d.style.color, 0.85), align: 'left' });
   }
   ctx.setLineDash([8, 5]); line(ctx, a, { x: Math.max(X.W, a.x), y: a.y });
   if (text) label(ctx, `${text} ${X.fmt(pt.p)}`, X.W - 6, a.y - 2, { color: d.style.color, bg: 'rgba(9, 12, 26, 0.78)', align: 'right', base: 'bottom', font: '700 10px Inter, system-ui, sans-serif' });
@@ -139,7 +141,11 @@ export const TOOLS = {
     name: 'Trend Line', npts: 2,
     draw(ctx, X, d) {
       const [a, b] = drawLineTool(ctx, X, d, d.style.extendLeft, d.style.extendRight);
-      if (d.style.showStats) {
+      // a (nearly) vertical line is a height measure: always print its price height and % like TradingView's measure tool
+      if (Math.abs(X.idx(d.pts[1].t) - X.idx(d.pts[0].t)) < 0.5 && d.pts[0].p !== d.pts[1].p) {
+        const p0 = d.pts[0].p, p1 = d.pts[1].p;
+        label(ctx, `${p1 - p0 >= 0 ? '+' : '−'}${X.fmt(Math.abs(p1 - p0))} (${pct(p0, p1) >= 0 ? '+' : '−'}${Math.abs(pct(p0, p1)).toFixed(2)}%)`, a.x + 8, (a.y + b.y) / 2, { bg: alpha(d.style.color, 0.85), align: 'left' });
+      } else if (d.style.showStats) {
         const p0 = d.pts[0].p, p1 = d.pts[1].p, bars = Math.round(X.idx(d.pts[1].t) - X.idx(d.pts[0].t));
         label(ctx, `${X.fmt(p1 - p0)} (${pct(p0, p1).toFixed(2)}%)  ${bars} bars`, b.x, b.y - 14, { bg: alpha(d.style.color, 0.85) });
       }
