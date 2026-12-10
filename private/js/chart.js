@@ -1228,10 +1228,11 @@ export class Chart extends Emitter {
         this.state.paneRatios[dr.a.key] = (a / (a + b)) * tot; this.state.paneRatios[dr.b.key] = (b / (a + b)) * tot; void unit;
         dr.y0 = y; dr.a = { ...dr.a, h: a }; dr.b = { ...dr.b, h: b };
       } else if (dr.type === 'move') {
-        // shift in pixel space (not price space) so the drawing keeps exactly the same on-screen height
-        // on log scales / when the price axis rescales; a constant price delta would squash it.
-        const cur = this.ptAtRaw(x, y); const di = Math.round(cur.i - dr.start.i); const dy = y - dr.y0; const main = this.panes[0];
-        dr.d.pts = dr.orig.map((p) => ({ t: this.idxToTime(Math.round(this.timeToIdx(p.t)) + di), p: this.y2p(main, this.p2y(main, p.p) + dy) }));
+        // shift by a constant PRICE amount, so a box / measuring line keeps the same price height (points) on
+        // linear AND log scales; on a log scale it may look taller/shorter on screen, but the measured height stays put.
+        const cur = this.ptAtRaw(x, y); const di = Math.round(cur.i - dr.start.i); const main = this.panes[0];
+        const dp = this.y2p(main, y) - this.y2p(main, dr.y0);
+        dr.d.pts = dr.orig.map((p) => ({ t: this.idxToTime(Math.round(this.timeToIdx(p.t)) + di), p: p.p + dp }));
         dr.moved = true;
       } else if (dr.type === 'anchor') {
         const tool = TOOLS[dr.d.type]; const pt = this.ptAt(x, y);
