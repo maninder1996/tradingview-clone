@@ -1228,11 +1228,10 @@ export class Chart extends Emitter {
         this.state.paneRatios[dr.a.key] = (a / (a + b)) * tot; this.state.paneRatios[dr.b.key] = (b / (a + b)) * tot; void unit;
         dr.y0 = y; dr.a = { ...dr.a, h: a }; dr.b = { ...dr.b, h: b };
       } else if (dr.type === 'move') {
-        // shift by a constant PRICE amount, so a box / measuring line keeps the same price height (points) on
-        // linear AND log scales; on a log scale it may look taller/shorter on screen, but the measured height stays put.
-        const cur = this.ptAtRaw(x, y); const di = Math.round(cur.i - dr.start.i); const main = this.panes[0];
-        const dp = this.y2p(main, y) - this.y2p(main, dr.y0);
-        dr.d.pts = dr.orig.map((p) => ({ t: this.idxToTime(Math.round(this.timeToIdx(p.t)) + di), p: p.p + dp }));
+        // like TradingView: shift in screen space, so the drawing keeps exactly the same on-screen height. On a log
+        // scale that keeps its % size (points change with the price level); on a linear scale both stay the same.
+        const cur = this.ptAtRaw(x, y); const di = Math.round(cur.i - dr.start.i); const dy = y - dr.y0; const main = this.panes[0];
+        dr.d.pts = dr.orig.map((p) => ({ t: this.idxToTime(Math.round(this.timeToIdx(p.t)) + di), p: this.y2p(main, this.p2y(main, p.p) + dy) }));
         dr.moved = true;
       } else if (dr.type === 'anchor') {
         const tool = TOOLS[dr.d.type]; const pt = this.ptAt(x, y);
