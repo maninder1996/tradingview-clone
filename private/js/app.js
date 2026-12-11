@@ -158,10 +158,17 @@ export class App {
       charts: migratedCharts,
       drawings: migratedDrawings,
     }];
-    this.activeWorkspaceId = store.get('activeWorkspace', this.workspaces[0].id);
+    // Each browser tab keeps its own layout (sessionStorage survives this tab's reloads but is not shared),
+    // so pressing F5 keeps this tab's layout even if another tab picked a different one.
+    let tabWs = null; try { tabWs = sessionStorage.getItem('cv.activeWorkspace'); } catch (e) { /* storage blocked */ }
+    this.activeWorkspaceId = tabWs || store.get('activeWorkspace', this.workspaces[0].id);
     if (!this.workspaces.find((w) => w.id === this.activeWorkspaceId)) this.activeWorkspaceId = this.workspaces[0].id;
     const ws = this.workspaces.find((w) => w.id === this.activeWorkspaceId) || this.workspaces[0];
     this.drawingsMap = ws.drawings || {}; // symbol -> Array<drawing>
+    this._dirtyWs = new Set(); // layouts this tab changed since its last save
+    this._deletedWs = new Set(); // layouts this tab deleted
+    this._wsSnap = {}; // each layout as stored when this tab last loaded or saved it
+    this.snapWorkspaces();
     this.state.layout = ws.layout || this.state.layout || '1';
     this.favTools = store.get('favTools', ['long', 'short', 'trend', 'hline', 'measure', 'fib']);
     this.favPos = store.get('favPos', { top: 48, left: 12 });
@@ -181,7 +188,10 @@ export class App {
     this._saveFlash = null;
 
     this.buildUI();
-    this.applyLayout(this.state.layout, ws.charts || migratedCharts);
+    // This tab's own charts (symbol, timeframe...) survive its own reloads, even if another tab changed the same layout.
+    let tabView = null; try { tabView = JSON.parse(sessionStorage.getItem('cv.tabView') || 'null'); } catch (e) { /* none */ }
+    if (tabView && tabView.ws === ws.id && Array.isArray(tabView.charts)) this.state.layout = tabView.layout || this.state.layout;
+    this.applyLayout(this.state.layout, (tabView && tabView.ws === ws.id && tabView.charts) || ws.charts || migratedCharts);
     this.bindGlobalEvents();
     this.startClocks();
   }
@@ -198,19 +208,81 @@ export class App {
       rightTab: this.state.rightTab, bottomTab: this.state.bottomTab, favIntervals: this.state.favIntervals,
       topPins: this.state.topPins,
     });
-    store.set('workspaces', this.workspaces);
-    store.set('activeWorkspace', this.activeWorkspaceId);
+    store.set('workspaces', this.mergeWorkspaces());
+    store.set('activeWorkspace', this.activeWorkspaceId); // default for newly opened tabs
+    try { sessionStorage.setItem('cv.activeWorkspace', this.activeWorkspaceId); } catch (e) { /* storage blocked */ }
     store.set('charts', this.charts.map((c) => c.serialize()));
     store.set('drawings', this.drawingsMap);
     store.set('favTools', this.favTools);
     store.set('favPos', this.favPos || { top: 48, left: 12 });
     store.set('watchlist', this.watchlist);
+    this.snapWorkspaces();
+    try { sessionStorage.setItem('cv.tabView', JSON.stringify({ ws: this.activeWorkspaceId, layout: this.state.layout, charts: this.charts.map((c) => c.serialize()) })); } catch (e) { /* storage blocked */ }
     this.flashSaved();
+  }
+
+  // 3-way merge of one layout. base = as stored when this tab last loaded/saved, mine = this tab, theirs = stored now.
+  // Fields this tab changed win; drawings merge per symbol, so drawings made in two tabs on different stocks both stay.
+  static mergeLayout(base, mine, theirs) {
+    if (!theirs || !base) return mine;
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const out = { ...theirs };
+    for (const k of Object.keys(mine)) if (k !== 'drawings' && !same(mine[k], base[k])) out[k] = mine[k];
+    const d = { ...(theirs.drawings || {}) }, bd = base.drawings || {}, md = mine.drawings || {};
+    for (const sym of new Set([...Object.keys(bd), ...Object.keys(md)])) {
+      if (same(md[sym], bd[sym])) continue; // this tab didn't touch this symbol's drawings
+      if (md[sym] === undefined) delete d[sym]; else d[sym] = md[sym];
+    }
+    out.drawings = d;
+    return out;
+  }
+
+  // Combine what is stored now (other tabs may have saved) with this tab's own changes.
+  // keepMine: also keep this tab's on-screen charts for its active layout (used when another tab saved).
+  combineWorkspaces(latest, keepMine) {
+    const base = (id) => (this._wsSnap[id] ? JSON.parse(this._wsSnap[id]) : null);
+    const byId = new Map(this.workspaces.map((w) => [w.id, w]));
+    const out = latest.filter((w) => !this._deletedWs.has(w.id)).map((w) => (this._dirtyWs.has(w.id) && byId.has(w.id) ? App.mergeLayout(base(w.id), byId.get(w.id), w) : w));
+    for (const id of this._dirtyWs) if (byId.has(id) && !out.some((o) => o.id === id)) out.push(byId.get(id));
+    const activeId = this.activeWorkspaceId;
+    if (!out.some((w) => w.id === activeId)) out.push(byId.get(activeId) || this.activeWorkspace());
+    const active = out.find((w) => w.id === activeId);
+    if (keepMine) { active.layout = this.state.layout; active.charts = this.charts.map((c) => c.serialize()); }
+    this.workspaces = out;
+    this.drawingsMap = active.drawings || (active.drawings = {});
+    return out;
+  }
+
+  mergeWorkspaces() {
+    const latest = store.get('workspaces', null);
+    if (!Array.isArray(latest)) return this.workspaces;
+    const out = this.combineWorkspaces(latest, false);
+    this._dirtyWs.clear();
+    return out;
+  }
+
+  snapWorkspaces() {
+    this._wsSnap = {};
+    for (const w of store.get('workspaces', null) || []) this._wsSnap[w.id] = JSON.stringify(w);
+  }
+
+  // Another tab (or device) saved: take in its changes without reloading. This tab keeps its own charts
+  // (symbol, timeframe) like TradingView; drawings and layout names from the other tab show up here.
+  takeExternalChanges() {
+    const latest = store.get('workspaces', null);
+    if (!Array.isArray(latest)) return;
+    this.persistActiveWorkspace();
+    this.combineWorkspaces(latest, true);
+    this.snapWorkspaces();
+    this._dirtyWs = new Set([this.activeWorkspaceId]); // anything still different from the new base is this tab's own
+    this.charts.forEach((c) => c.requestRender());
+    this.renderTopbar();
   }
 
   persistActiveWorkspace() {
     const ws = this.workspaces.find((w) => w.id === this.activeWorkspaceId);
     if (!ws) return;
+    this._dirtyWs.add(ws.id);
     ws.layout = this.state.layout;
     ws.charts = this.charts.map((c) => c.serialize());
     ws.drawings = this.drawingsMap;
@@ -271,6 +343,7 @@ export class App {
     const ws = this.activeWorkspace();
     if (!ws || !confirm(`Delete layout “${ws.name}”? Drawings on it will be removed.`)) return;
     this.workspaces = this.workspaces.filter((w) => w.id !== ws.id);
+    this._deletedWs.add(ws.id); this._dirtyWs.delete(ws.id);
     this.activeWorkspaceId = this.workspaces[0].id;
     const next = this.workspaces[0];
     this.drawingsMap = next.drawings || (next.drawings = {});
@@ -2745,20 +2818,12 @@ export class App {
 window.addEventListener('DOMContentLoaded', async () => {
   await Promise.race([cloud.pull(), new Promise((r) => setTimeout(r, 4000))]); // load drawings saved from other devices
   window.chartVista = new App();
-  // Another open copy of the app must not save its old state over newer changes (e.g. LOG turned back on after refresh).
-  // Same browser: another tab saved → this tab is stale; reload it (now if visible, else when you come back to it).
-  // Other device: when you come back to this tab, pull the cloud and reload if it has newer data.
-  const reloadNow = () => { sessionStorage.setItem('cv.staleReload', String(Date.now())); location.reload(); };
+  // Several tabs can be open at once, like TradingView: no tab is ever reloaded. Each tab saves only what it
+  // changed and takes in what other tabs (or other devices, via the cloud) saved, while keeping its own charts.
   window.addEventListener('storage', (e) => {
-    if (e.key !== 'chartvista.v1._rev' || window.__cvStale) return;
-    window.__cvStale = true;
-    // visible right now (e.g. two windows side by side): reload at once, but never twice within 15 s (no reload ping-pong)
-    if (!document.hidden && Date.now() - Number(sessionStorage.getItem('cv.staleReload') || 0) > 15e3) reloadNow();
-    else if (!document.hidden) window.chartVista?.toast?.('Changed in another tab — press F5 to load it', 'warn');
+    if (e.key === 'chartvista.v1._rev') window.chartVista?.takeExternalChanges();
   });
   document.addEventListener('visibilitychange', async () => {
-    if (document.hidden) return;
-    if (window.__cvStale) return reloadNow();
-    if (await cloud.pull()) reloadNow();
+    if (!document.hidden && await cloud.pull()) window.chartVista?.takeExternalChanges();
   });
 });

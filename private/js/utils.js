@@ -158,12 +158,16 @@ export function nseStatus(now = Date.now()) {
 
 // ---------------------------------------------------------------- storage
 const KEY = 'chartvista.v1.';
+// What this tab last read or wrote for each key. A value this tab hasn't changed is never written back,
+// so a tab holding an older copy can't overwrite a newer value saved by another tab.
+const seen = {};
 export const store = {
-  get(k, d) { try { const v = localStorage.getItem(KEY + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  get(k, d) { try { const v = localStorage.getItem(KEY + k); seen[k] = v; return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) {
-    if (window.__cvStale) return; // another tab has newer data: never overwrite it
     try {
       const s = JSON.stringify(v);
+      if (s === seen[k]) return; // this tab didn't change it since it last read it: leave the stored value alone
+      seen[k] = s;
       if (localStorage.getItem(KEY + k) === s) return; // nothing changed: don't bump the revision (keeps other tabs calm)
       localStorage.setItem(KEY + k, s); localStorage.setItem(KEY + '_rev', String(Date.now())); cloud.push();
     } catch (e) { /* quota */ }
