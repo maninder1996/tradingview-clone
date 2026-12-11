@@ -826,6 +826,7 @@ export class Chart extends Emitter {
       const tool = TOOLS[d.type]; if (!tool) continue;
       ctx.save();
       try {
+        X.focus = d === this.selected || d === (this.creating && this.creating.d) || d === this.hoverDrawing; // hovered / clicked / being drawn: show its % label
         const zi = zoneInfo(X, d);
         if (zi && zi.moved) ctx.globalAlpha = 0.28; // old copy of the line fades once the supply line has moved up
         tool.draw(ctx, X, d); ctx.globalAlpha = 1; zoneLevel(ctx, X, d, zi);
